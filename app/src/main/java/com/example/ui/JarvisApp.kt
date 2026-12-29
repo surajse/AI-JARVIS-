@@ -79,6 +79,7 @@ fun JarvisApp(
     val a11yConnected by viewModel.accessibilityConnected.collectAsStateWithLifecycle()
     val overlayRunning by viewModel.overlayRunning.collectAsStateWithLifecycle()
     val spotterStatus by viewModel.spotterStatus.collectAsStateWithLifecycle()
+    val visionSessionState by viewModel.visionSessionState.collectAsStateWithLifecycle()
     val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
     val macros by viewModel.macros.collectAsStateWithLifecycle()
     val aliases by viewModel.aliases.collectAsStateWithLifecycle()
@@ -231,11 +232,14 @@ fun JarvisApp(
                                 settings = settings,
                                 overlayRunning = overlayRunning,
                                 spotterStatus = spotterStatus,
+                                visionSessionState = visionSessionState,
                                 blockedApps = blockedApps,
                                 onUpdateSettings = viewModel::updateSettings,
                                 onSelectSpeed = viewModel::setSpeedPreset,
                                 onToggleOverlayHud = requestToggleOverlayHud,
                                 onSyncOverlay = viewModel::syncOverlayService,
+                                onStopVisionCapture = viewModel::stopVisionCapture,
+                                onClearIconCache = viewModel::clearLearnedIconLabels,
                                 onToggleBlockedApp = viewModel::toggleBlockedApp,
                                 onOpenWizard = { currentRoute = JarvisRoute.WIZARD },
                                 modifier = Modifier.weight(1f)

@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.BlockedAppEntity
 import com.example.data.JarvisSettings
 import com.example.data.SpeedPreset
+import com.example.perception.VisionSessionState
 import com.example.ui.setup.SettingsIntentLauncher
 import com.example.ui.setup.SettingsLaunchResult
 import com.example.ui.theme.JarvisThemeExtras
@@ -53,11 +54,14 @@ fun SettingsScreen(
     settings: JarvisSettings,
     overlayRunning: Boolean,
     spotterStatus: StopSpotterStatus,
+    visionSessionState: VisionSessionState,
     blockedApps: List<BlockedAppEntity>,
     onUpdateSettings: ((JarvisSettings) -> JarvisSettings) -> Unit,
     onSelectSpeed: (SpeedPreset) -> Unit,
     onToggleOverlayHud: (Boolean) -> Unit,
     onSyncOverlay: () -> Unit,
+    onStopVisionCapture: () -> Unit,
+    onClearIconCache: () -> Unit,
     onToggleBlockedApp: (BlockedAppEntity, Boolean) -> Unit,
     onOpenWizard: () -> Unit,
     modifier: Modifier = Modifier
@@ -67,6 +71,7 @@ fun SettingsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var overlayLaunchNotice by remember { mutableStateOf<String?>(null) }
+    var iconCacheNotice by remember { mutableStateOf<String?>(null) }
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { onSyncOverlay() }
@@ -243,6 +248,50 @@ fun SettingsScreen(
                     ) {
                         Text("Grant Microphone Permission")
                     }
+                }
+            }
+
+            // Stage 3 Vision Fallback & Learned Icon Cache
+            SettingsSectionCard("Vision Fallback & Icon Cache") {
+                val visionLabel = when (visionSessionState) {
+                    VisionSessionState.Active -> "Active for current session (RAM only, zero disk writes)"
+                    VisionSessionState.AwaitingConsent -> "Awaiting screen-capture approval"
+                    VisionSessionState.StoppedBySystem -> "Stopped by OS / screen lock (re-prompts only if needed)"
+                    VisionSessionState.Denied -> "Declined — running Accessibility DOM only"
+                    VisionSessionState.Idle -> "Off · prompts only when Accessibility DOM is sparse"
+                }
+                Text(
+                    text = visionLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (visionSessionState == VisionSessionState.Active) accents.done else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("settings_vision_state_text")
+                )
+                if (visionSessionState == VisionSessionState.Active) {
+                    OutlinedButton(
+                        onClick = onStopVisionCapture,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("settings_stop_vision_button")
+                    ) {
+                        Text("Stop Sharing Screen")
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        onClearIconCache()
+                        iconCacheNotice = "Cleared locally cached icon labels."
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("settings_clear_icon_cache_button")
+                ) {
+                    Text("Clear Learned Icon Labels")
+                }
+                iconCacheNotice?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accents.done,
+                        modifier = Modifier.testTag("settings_icon_cache_notice_text")
+                    )
                 }
             }
 

@@ -58,7 +58,8 @@ data class CloudLoopCallbacks(
         finishGoal: Boolean
     ) -> ExecutionOutcome,
     val findCachedIconLabel: suspend (cacheKey: String) -> String? = { null },
-    val isVisionFrameAvailable: () -> Boolean = { false }
+    val isVisionFrameAvailable: () -> Boolean = { false },
+    val resolveAppVersionCode: (packageName: String) -> Long = { 0L }
 )
 
 /**
@@ -145,8 +146,9 @@ class CloudTaskRunner(
                     )
 
                 val unlabeledIcons = VisionFallbackPolicy.findUnlabeledClickableIcons(tree)
+                val appVersionCode = if (unlabeledIcons.isNotEmpty()) callbacks.resolveAppVersionCode(tree.packageName) else 0L
                 val hasUnlabeledIconCacheMiss = unlabeledIcons.any { icon ->
-                    val cacheKey = VisionFallbackPolicy.iconCacheKey(tree.packageName, icon.viewId)
+                    val cacheKey = VisionFallbackPolicy.iconCacheKey(tree.packageName, icon.viewId, appVersionCode)
                     callbacks.findCachedIconLabel(cacheKey).isNullOrBlank()
                 }
                 val visionTrigger = VisionFallbackPolicy.evaluate(

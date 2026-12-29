@@ -146,4 +146,45 @@ class JarvisRepositoryTest {
         )
         assertEquals("Send voice note", repository.findCachedIconLabel(key)?.semanticLabel)
     }
+
+    @Test
+    fun iconLabelCachePrunesStaleVersionAndRejectsInvalidEntries() = runBlocking {
+        // Rejected entries
+        repository.saveCachedIconLabel("k1", "com.example.app", "", "Submit", 10L)
+        repository.saveCachedIconLabel("k2", "com.example.app", "no_view_id", "Submit", 10L)
+        repository.saveCachedIconLabel("k3", "com.example.app", "com.example.app:id/btn", "Unlabeled", 10L)
+        repository.saveCachedIconLabel("k4", "   ", "com.example.app:id/btn", "Submit", 10L)
+        assertEquals(0, repository.countIconLabels())
+
+        // Insert v1 for target app and v5 for an unrelated package
+        repository.saveCachedIconLabel("pkgA|1|id1", "COM.Example.AppA", "id1", "Old Send", 1L)
+        repository.saveCachedIconLabel("pkgB|5|id2", "com.example.appb", "id2", "Other App", 5L)
+        assertEquals(2, repository.countIconLabels())
+        assertEquals("com.example.appa", repository.findCachedIconLabel("pkgA|1|id1")?.packageName)
+
+        // Upgrade target app to v2 -> v1 row for appa pruned, appb untouched
+        repository.saveCachedIconLabel("pkgA|2|id1", "com.example.appa", "id1", "New Send", 2L)
+        assertEquals(null, repository.findCachedIconLabel("pkgA|1|id1"))
+        assertEquals("New Send", repository.findCachedIconLabel("pkgA|2|id1")?.semanticLabel)
+        assertEquals("Other App", repository.findCachedIconLabel("pkgB|5|id2")?.semanticLabel)
+        assertEquals(2, repository.countIconLabels())
+
+        repository.clearIconLabelCache()
+        assertEquals(0, repository.countIconLabels())
+    }
+
+    @Test
+    fun iconLabelCacheEnforcesMaximumRowCap() = runBlocking {
+        val totalToInsert = JarvisRepository.MAX_ICON_CACHE_ROWS + 5
+        for (i in 1..totalToInsert) {
+            repository.saveCachedIconLabel(
+                cacheKey = "pkg$i|1|btn$i",
+                packageName = "com.example.pkg$i",
+                viewId = "btn$i",
+                label = "Action $i",
+                appVersionCode = 1L
+            )
+        }
+        assertEquals(JarvisRepository.MAX_ICON_CACHE_ROWS, repository.countIconLabels())
+    }
 }

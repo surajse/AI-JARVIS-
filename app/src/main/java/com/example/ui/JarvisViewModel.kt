@@ -33,7 +33,10 @@ import com.example.data.MacroEntity
 import com.example.data.SpeedPreset
 import com.example.perception.ExecutionOutcome
 import com.example.perception.JarvisAccessibilityService
+import com.example.perception.JarvisMediaProjectionService
 import com.example.perception.JarvisPlatformExecutor
+import com.example.perception.VisionSessionHolder
+import com.example.perception.VisionSessionState
 import com.example.ui.hud.JarvisOverlayService
 import com.example.voice.AecAudioSpotter
 import com.example.voice.ContactAliasRecord
@@ -87,6 +90,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     val accessibilityConnected: StateFlow<Boolean> = JarvisAccessibilityService.isConnected
     val overlayRunning: StateFlow<Boolean> = JarvisOverlayService.isRunning
     val spotterStatus: StateFlow<StopSpotterStatus> = JarvisRuntimeHolder.spotterStatus
+    val visionSessionState: StateFlow<VisionSessionState> = VisionSessionHolder.state
 
     val auditLogs: StateFlow<List<AuditLogEntity>> = repository.auditLogs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -129,11 +133,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { repository.seedDefaultsIfEmpty() }
     }
 
-    fun reportMicPermissionDenied() {
-        stateMachine.halt(
-            HaltReason.Error("Microphone permission denied. Allow mic access in Settings or type your command below.")
-        )
-    }
+    fun reportMicPermissionDenied() = stateMachine.halt(HaltReason.Error("Microphone permission denied. Allow mic access in Settings or type your command below."))
 
     fun startVoiceListening() {
         if (platformExecutor.checkIsInCall()) {
@@ -252,9 +252,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun dismissBanner() { stateMachine.returnToIdle() }
-    fun setSandboxFlagSecure(enabled: Boolean) = _sandboxState.update {
-        it.copy(simulateFlagSecure = enabled, lastSandboxStatus = if (enabled) "FLAG_SECURE simulation ON — automated taps will halt cleanly." else "FLAG_SECURE simulation OFF.")
-    }
+    fun setSandboxFlagSecure(enabled: Boolean) = _sandboxState.update { it.copy(simulateFlagSecure = enabled, lastSandboxStatus = if (enabled) "FLAG_SECURE simulation ON — automated taps will halt cleanly." else "FLAG_SECURE simulation OFF.") }
     fun updateSandboxNote(text: String) { _sandboxState.update { it.copy(noteText = text) } }
     fun resetSandboxItems() = _sandboxState.update { it.copy(practiceItemsCount = 5, lastSandboxStatus = "Practice items restored to 5.") }
 
@@ -296,6 +294,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteAlias(id: Long) = viewModelScope.launch { repository.deleteAlias(id) }
     fun toggleBlockedApp(app: BlockedAppEntity, blocked: Boolean) = viewModelScope.launch { repository.setBlockedApp(app, blocked) }
     fun clearAuditLogs() = viewModelScope.launch { repository.clearLogs() }
+    fun clearLearnedIconLabels() = viewModelScope.launch { repository.clearIconLabelCache() }
+    fun stopVisionCapture() = JarvisMediaProjectionService.stop(context)
 
     private fun runCloudBrain(goal: String, isSandboxContext: Boolean, startMs: Long, initialEpoch: Long) {
         if (!platformExecutor.checkIsOnline()) {
@@ -320,7 +320,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             onExecuteInstantStep = { g, act, tier, layer, sMs, ep, step, total, bounds, finish ->
                 executeActionInline(g, act, tier, layer, sMs, ep, step, total, null, bounds, finish)
             },
-            findCachedIconLabel = { key -> repository.findCachedIconLabel(key)?.semanticLabel }
+            findCachedIconLabel = { key -> repository.findCachedIconLabel(key)?.semanticLabel },
+            isVisionFrameAvailable = { VisionSessionHolder.isActive() },
+            resolveAppVersionCode = { pkg -> platformExecutor.resolveAppVersionCode(pkg) }
         )
         activeTaskJob = viewModelScope.launch {
             cloudTaskRunner.run(goal, isSandboxContext, startMs, initialEpoch, callbacks)

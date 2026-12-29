@@ -107,18 +107,34 @@ class JarvisRepository(
         appVersionCode: Long = 0L
     ) {
         val normalizedKey = cacheKey.trim()
+        val normalizedPkg = packageName.trim().lowercase()
+        val normalizedViewId = viewId.trim()
         val normalizedLabel = label.trim()
-        if (normalizedKey.isEmpty() || normalizedLabel.isEmpty()) return
+        if (normalizedKey.isEmpty() || normalizedPkg.isEmpty() || normalizedLabel.isEmpty()) return
+        if (normalizedViewId.isEmpty() || normalizedViewId.equals("no_view_id", ignoreCase = true)) return
+        if (normalizedLabel.equals("unlabeled", ignoreCase = true)) return
         dao.upsertIconLabel(
             IconLabelCacheEntity(
                 cacheKey = normalizedKey,
-                packageName = packageName.trim(),
+                packageName = normalizedPkg,
                 appVersionCode = appVersionCode,
-                resourceId = viewId.trim(),
+                resourceId = normalizedViewId,
                 semanticLabel = normalizedLabel
             )
         )
+        if (appVersionCode > 0L) {
+            dao.pruneOldIconLabelsForPackage(normalizedPkg, appVersionCode)
+        }
+        dao.trimIconLabelCache(MAX_ICON_CACHE_ROWS)
     }
 
+    suspend fun clearIconLabelCache() = dao.clearIconLabelCache()
+
+    suspend fun countIconLabels(): Int = dao.countIconLabels()
+
     fun defaultBlockedPackages(): Set<String> = ActionSafetyGate.DEFAULT_BLOCKED_PACKAGES
+
+    companion object {
+        const val MAX_ICON_CACHE_ROWS = 500
+    }
 }

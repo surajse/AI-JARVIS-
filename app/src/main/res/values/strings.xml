@@ -4,6 +4,9 @@
     <string name="overlay_notification_channel">Jarvis Overlay HUD</string>
     <string name="overlay_notification_title">Jarvis HUD active</string>
     <string name="overlay_notification_body">Top pill is ready. Say Stop or tap STOP at any time.</string>
+    <string name="vision_notification_channel">Jarvis Vision Fallback</string>
+    <string name="vision_notification_title">Jarvis screen inspection active</string>
+    <string name="vision_notification_body">Reading screen in memory only. Tap Stop Sharing in Settings anytime.</string>
 
     <string name="nav_home">Home</string>
     <string name="nav_activity">Activity</string>

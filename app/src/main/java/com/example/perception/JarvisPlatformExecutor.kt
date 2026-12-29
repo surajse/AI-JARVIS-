@@ -4,12 +4,14 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.util.Log
 import com.example.core.model.HardwareCmd
 import com.example.core.model.JarvisAction
@@ -130,6 +132,25 @@ class JarvisPlatformExecutor(private val context: Context) {
     fun currentActivePackage(isSandboxContext: Boolean): String {
         if (isSandboxContext) return context.packageName
         return JarvisAccessibilityService.instance?.currentPackage().orEmpty()
+    }
+
+    fun resolveAppVersionCode(packageName: String): Long {
+        if (packageName.isBlank()) return 0L
+        return runCatching {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(packageName, 0)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+        }.onFailure { e -> Log.w(TAG, "Version lookup skipped for $packageName: ${e.message}") }
+            .getOrDefault(0L)
     }
 
     fun sandboxSnapshot(s: SandboxUiState): UiNodeSnapshot = UiNodeSnapshot(

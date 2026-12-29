@@ -49,4 +49,19 @@ interface JarvisDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertIconLabel(entry: IconLabelCacheEntity)
+
+    @Query("DELETE FROM icon_label_cache WHERE packageName = :packageName AND appVersionCode < :minVersionCode")
+    suspend fun pruneOldIconLabelsForPackage(packageName: String, minVersionCode: Long)
+
+    @Query(
+        "DELETE FROM icon_label_cache WHERE cacheKey NOT IN " +
+            "(SELECT cacheKey FROM icon_label_cache ORDER BY updatedAtMs DESC LIMIT :maxRows)"
+    )
+    suspend fun trimIconLabelCache(maxRows: Int)
+
+    @Query("DELETE FROM icon_label_cache")
+    suspend fun clearIconLabelCache()
+
+    @Query("SELECT COUNT(*) FROM icon_label_cache")
+    suspend fun countIconLabels(): Int
 }
