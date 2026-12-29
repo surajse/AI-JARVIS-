@@ -1,0 +1,6 @@
+{
+  "name": "Jarvis",
+  "description": "Voice-first autonomous Android accessibility agent with deterministic two-tier safety gates and offline survival routing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
