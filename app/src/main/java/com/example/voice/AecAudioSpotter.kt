@@ -10,6 +10,7 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.example.core.telemetry.JarvisMetrics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -131,7 +132,7 @@ class AecAudioSpotter(
         }
         val startedAt = clockNanos()
         val match = transcriptDetector.evaluate(transcript, nowNanos = startedAt) ?: return false
-        dispatchKill(match, startedAt)
+        dispatchKill(match, startedAt, JarvisMetrics.KillSwitchSource.VOICE_TRANSCRIPT)
         return true
     }
 
@@ -147,13 +148,14 @@ class AecAudioSpotter(
         if (!detector.isPcmModelLoaded) return false
         val startedAt = clockNanos()
         val match = detector.processPcmFrame(samples, length, sampleRateHz, startedAt) ?: return false
-        dispatchKill(match, startedAt)
+        dispatchKill(match, startedAt, JarvisMetrics.KillSwitchSource.VOICE_PCM)
         return true
     }
 
-    private fun dispatchKill(match: KillWordMatch, triggerNanos: Long) {
+    private fun dispatchKill(match: KillWordMatch, triggerNanos: Long, source: JarvisMetrics.KillSwitchSource) {
         onKillDetected(match)
         val elapsedMs = ((clockNanos() - triggerNanos) / 1_000_000L).coerceAtLeast(0L)
+        JarvisMetrics.recordKillSwitch(source = source, durationMs = elapsedMs, halted = true)
         publish(_status.value.copy(lastKillLatencyMs = elapsedMs))
     }
 
@@ -280,8 +282,12 @@ class AecAudioSpotter(
     }
 
     private fun publish(next: StopSpotterStatus) {
-        if (_status.value != next) {
+        val prev = _status.value
+        if (prev != next) {
             _status.value = next
+            if (prev.state != StopSpotterState.MUTED_IN_CALL && next.state == StopSpotterState.MUTED_IN_CALL) {
+                JarvisMetrics.recordSafetyEvent(JarvisMetrics.SafetyMetricKind.MUTED_IN_CALL, "none")
+            }
             onStatusChanged(next)
         }
     }

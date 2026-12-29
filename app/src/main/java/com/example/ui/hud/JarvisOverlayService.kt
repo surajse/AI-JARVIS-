@@ -32,6 +32,7 @@ import com.example.core.model.NormalizedBounds
 import com.example.core.state.HudAccentRole
 import com.example.core.state.HudRenderSpec
 import com.example.core.state.JarvisRuntimeHolder
+import com.example.core.telemetry.JarvisMetrics
 import com.example.ui.theme.DarkAmberActing
 import com.example.ui.theme.DarkBorder
 import com.example.ui.theme.DarkCoralConfirmStop
@@ -221,7 +222,9 @@ class JarvisOverlayService : Service() {
                 }
                 visibility = View.GONE
                 setOnClickListener {
+                    val startedAtMs = JarvisMetrics.monotonicNowMs()
                     JarvisRuntimeHolder.requestKillSwitch()
+                    JarvisMetrics.recordKillSwitchSince(JarvisMetrics.KillSwitchSource.HUD_BUTTON, startedAtMs)
                 }
             }
             val container = LinearLayout(this).apply {

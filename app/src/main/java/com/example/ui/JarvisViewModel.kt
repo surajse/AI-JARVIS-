@@ -20,6 +20,7 @@ import com.example.core.model.RiskTier
 import com.example.core.safety.ActionSafetyGate
 import com.example.core.state.JarvisRuntimeHolder
 import com.example.core.state.JarvisState
+import com.example.core.telemetry.JarvisMetrics
 import com.example.core.verifier.UiDiffCircuitBreaker
 import com.example.data.AuditLogEntity
 import com.example.data.BlockedAppEntity
@@ -112,13 +113,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private var autoSleepJob: Job? = null
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-            _isOnline.value = true
-        }
-
-        override fun onLost(network: Network) {
-            _isOnline.value = platformExecutor.checkIsOnline()
-        }
+        override fun onAvailable(network: Network) { _isOnline.value = true }
+        override fun onLost(network: Network) { _isOnline.value = platformExecutor.checkIsOnline() }
     }
 
     init {
@@ -142,6 +138,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun startVoiceListening() {
         if (platformExecutor.checkIsInCall()) {
             _isInCall.value = true
+            JarvisMetrics.recordSafetyEvent(JarvisMetrics.SafetyMetricKind.MUTED_IN_CALL, "none")
             stateMachine.halt(HaltReason.ActivePhoneCall)
             return
         }
@@ -162,6 +159,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         if (trimmed.isEmpty()) return
         if (platformExecutor.checkIsInCall()) {
             _isInCall.value = true
+            JarvisMetrics.recordSafetyEvent(JarvisMetrics.SafetyMetricKind.MUTED_IN_CALL, "none")
             stateMachine.halt(HaltReason.ActivePhoneCall, lastGoal = trimmed)
             return
         }
@@ -175,7 +173,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
         when (val local = LocalIntentRouter.route(trimmed, epoch, aliasRecords, macroRecords)) {
             LocalRouteResult.KillSwitch -> {
-                triggerKillSwitch()
+                triggerKillSwitch(JarvisMetrics.KillSwitchSource.COMMAND, startMs)
                 logResult(trimmed, "System", "Cancelled", RiskTier.TIER_1_INSTANT, "Layer 0 (Kill-Switch)", startMs, epoch)
             }
             LocalRouteResult.ConfirmPending -> confirmPendingAction()
@@ -246,9 +244,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun triggerKillSwitch() {
+    fun triggerKillSwitch(source: JarvisMetrics.KillSwitchSource = JarvisMetrics.KillSwitchSource.VIEWMODEL, startedAtMs: Long = JarvisMetrics.monotonicNowMs()) {
         speech.playEarcon(EarconType.HALT, settings.value.earconsEnabled)
         JarvisRuntimeHolder.requestKillSwitch()
+        JarvisMetrics.recordKillSwitchSince(source, startedAtMs)
         _sandboxState.update { it.copy(highlightedTargetTag = null, lastSandboxStatus = "Stopped immediately by kill-switch.") }
     }
 
@@ -349,6 +348,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     HaltReason.BlockedPackage(platformExecutor.currentActivePackage(targetTag != null))
                 }
                 stateMachine.halt(reason, lastGoal = goal)
+                JarvisMetrics.recordSafetyEvent(JarvisMetrics.SafetyMetricKind.PROTECTED_WINDOW_BLOCKED, tier.name)
                 _sandboxState.update { it.copy(lastSandboxStatus = spokenPrompt, highlightedTargetTag = null) }
                 logResult(goal, "Safety Gate", "Blocked", tier, routeLayer, startMs, epoch, spokenPrompt)
             }
@@ -356,6 +356,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 speech.playEarcon(EarconType.COUNTDOWN, settings.value.earconsEnabled)
                 speech.speak(spokenPrompt, settings.value.speedPreset.speechRate, settings.value.whisperMode)
                 stateMachine.awaitConfirmation(goal, action, tier, spokenPrompt, durationMs = 0L)
+                JarvisMetrics.recordSafetyEvent(JarvisMetrics.SafetyMetricKind.TIER3_BLOCKED, tier.name)
                 logResult(goal, "Safety Gate", "Awaiting Confirm", tier, routeLayer, startMs, epoch, spokenPrompt)
             }
             RiskTier.TIER_2_COUNTDOWN_3S -> {
@@ -363,6 +364,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 speech.playEarcon(EarconType.COUNTDOWN, settings.value.earconsEnabled)
                 speech.speak(spokenPrompt, settings.value.speedPreset.speechRate, settings.value.whisperMode)
                 stateMachine.awaitConfirmation(goal, action, tier, spokenPrompt, durationMs = CONFIRM_COUNTDOWN_MS)
+                JarvisMetrics.recordSafetyEvent(JarvisMetrics.SafetyMetricKind.TIER2_COUNTDOWN, tier.name)
                 activeTaskJob = viewModelScope.launch {
                     var remaining = CONFIRM_COUNTDOWN_MS
                     while (remaining > 0L) {
@@ -427,6 +429,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 _lastAssistantReply.value = outcome.message
                 speech.speak(outcome.message, settings.value.speedPreset.speechRate, settings.value.whisperMode)
                 logResult(goal, appLabel, "Done", tier, routeLayer, startMs, epoch, outcome.message)
+                if (routeLayer.startsWith("Layer 1")) JarvisMetrics.recordLocalIntent(startMs, tier.name, JarvisMetrics.LocalIntentOutcome.DONE, !_isOnline.value)
                 if (finishGoal) stateMachine.halt(HaltReason.Completed(outcome.message), lastGoal = goal)
             }
             is ExecutionOutcome.Failed -> {
@@ -434,6 +437,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 _lastAssistantReply.value = outcome.userMessage
                 speech.speak(outcome.userMessage, settings.value.speedPreset.speechRate, settings.value.whisperMode)
                 logResult(goal, appLabel, if (outcome.needsSetup) "Needs Setup" else "Failed", tier, routeLayer, startMs, epoch, outcome.userMessage)
+                if (routeLayer.startsWith("Layer 1")) JarvisMetrics.recordLocalIntent(startMs, tier.name, JarvisMetrics.LocalIntentOutcome.FAILED, !_isOnline.value)
                 stateMachine.halt(HaltReason.Error(outcome.userMessage), lastGoal = goal)
             }
         }

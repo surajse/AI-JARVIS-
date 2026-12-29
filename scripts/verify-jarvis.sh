@@ -50,7 +50,7 @@ echo "[5/6 EVIDENCE] Capturing UI dump, screenshot, and epoch logcat..."
 adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null || true
 adb pull /sdcard/window_dump.xml "$OUT_DIR/window_dump.xml" >/dev/null || true
 adb exec-out screencap -p > "$OUT_DIR/after.png"
-adb logcat -v epoch -d -s AppCheckInit:I JarvisA11yService:I JarvisViewModel:I JarvisOverlayService:I GeminiAiLogicProvider:I AndroidRuntime:E > "$OUT_DIR/logcat.txt"
+adb logcat -v epoch -d -s JarvisMetrics:I AppCheckInit:I JarvisA11yService:I JarvisViewModel:I JarvisOverlayService:I GeminiAiLogicProvider:I AndroidRuntime:E > "$OUT_DIR/logcat.txt"
 
 echo "[6/6 VERIFY] Checking crash invariants..."
 grep -q "FATAL EXCEPTION" "$OUT_DIR/logcat.txt" && { echo "FAIL: Crash detected"; exit 1; }

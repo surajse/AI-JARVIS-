@@ -93,14 +93,17 @@ class AecAudioSpotterTest {
     fun killSwitchCancelsActiveCloudStepAndCountdownWithin200ms() = runTest {
         val stateMachine = JarvisRuntimeHolder.stateMachine
         var cloudJobCancelled = false
+        val cloudEntered = kotlinx.coroutines.CompletableDeferred<Unit>()
         var activeJob = launch(Dispatchers.Default) {
             try {
+                cloudEntered.complete(Unit)
                 delay(5_000L)
             } catch (e: CancellationException) {
                 cloudJobCancelled = true
                 throw e
             }
         }
+        cloudEntered.await()
         stateMachine.registerHaltHook { activeJob.cancel() }
         stateMachine.beginExecuting(
             goal = "Book ride",
@@ -127,14 +130,17 @@ class AecAudioSpotterTest {
         assertEquals(HaltReason.UserKillSwitch, (stateMachine.state.value as JarvisState.Halted).reason)
 
         var countdownCancelled = false
+        val countdownEntered = kotlinx.coroutines.CompletableDeferred<Unit>()
         activeJob = launch(Dispatchers.Default) {
             try {
+                countdownEntered.complete(Unit)
                 delay(3_000L)
             } catch (e: CancellationException) {
                 countdownCancelled = true
                 throw e
             }
         }
+        countdownEntered.await()
         stateMachine.awaitConfirmation(
             goal = "Send payment note",
             action = JarvisAction.TapNode(nodeId = 9, label = "Send", epoch = 3L),

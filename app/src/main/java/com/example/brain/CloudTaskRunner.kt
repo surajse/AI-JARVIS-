@@ -9,6 +9,7 @@ import com.example.core.model.NormalizedBounds
 import com.example.core.model.RiskTier
 import com.example.core.safety.ActionSafetyGate
 import com.example.core.state.JarvisStateMachine
+import com.example.core.telemetry.JarvisMetrics
 import com.example.core.verifier.UiDiffCircuitBreaker
 import com.example.core.verifier.VerificationOutcome
 import com.example.data.JarvisSettings
@@ -68,7 +69,8 @@ class CloudTaskRunner(
     private val llmProvider: LlmProvider,
     private val stateMachine: JarvisStateMachine,
     private val circuitBreaker: UiDiffCircuitBreaker,
-    private val scratchpad: SessionScratchpad
+    private val scratchpad: SessionScratchpad,
+    private val clockMillis: () -> Long = { JarvisMetrics.monotonicNowMs() }
 ) {
     suspend fun run(
         goal: String,
@@ -81,6 +83,7 @@ class CloudTaskRunner(
             for (step in 1..MAX_CLOUD_STEPS) {
                 val currentSettings = callbacks.settings()
                 if (currentSettings.tokensUsedToday >= currentSettings.dailyTokenCap) {
+                    JarvisMetrics.recordCloudStep(step, "budget_guard", JarvisMetrics.CloudStepOutcome.CAP, startMs, clockMillis())
                     stateMachine.halt(HaltReason.DailyTokenCapReached(currentSettings.dailyTokenCap), lastGoal = goal)
                     callbacks.logResult(goal, "System", "Cap Reached", RiskTier.TIER_1_INSTANT, "Budget Guard", startMs, initialEpoch, "")
                     return
@@ -111,6 +114,8 @@ class CloudTaskRunner(
                         WindowProtectionSignal.EMPTY_OR_SECURE_WINDOW -> "Empty or FLAG_SECURE window"
                         WindowProtectionSignal.NORMAL -> ""
                     }
+                    JarvisMetrics.recordSafetyEvent(JarvisMetrics.SafetyMetricKind.PROTECTED_WINDOW_BLOCKED, RiskTier.BLOCKED_OS_SECURITY.name)
+                    JarvisMetrics.recordCloudStep(step, "window_guard", JarvisMetrics.CloudStepOutcome.PROTECTED, startMs, clockMillis())
                     stateMachine.halt(HaltReason.FlagSecureBlocked, lastGoal = goal)
                     callbacks.logResult(
                         goal,
@@ -126,6 +131,7 @@ class CloudTaskRunner(
                 }
 
                 if (circuitBreaker.recordSnapshotAndCheckLoop(tree.serializedText) == VerificationOutcome.StalledLoopDetected) {
+                    JarvisMetrics.recordCloudStep(step, "ui_diff_guard", JarvisMetrics.CloudStepOutcome.LOOP, startMs, clockMillis())
                     stateMachine.halt(HaltReason.CircuitBreakerLoop, lastGoal = goal)
                     callbacks.logResult(goal, "Circuit Breaker", "Halted Loop", RiskTier.TIER_1_INSTANT, "UI Diff Guard", startMs, stepEpoch, "")
                     return
@@ -152,6 +158,7 @@ class CloudTaskRunner(
                     visionTrigger != VisionTriggerReason.BLOCKED_PROTECTED_WINDOW &&
                     !callbacks.isVisionFrameAvailable()
                 ) {
+                    JarvisMetrics.recordCloudStep(step, "vision_policy", JarvisMetrics.CloudStepOutcome.VISION_DOM_ONLY, startMs, clockMillis())
                     callbacks.logResult(
                         goal,
                         "Vision Gate",
@@ -164,11 +171,13 @@ class CloudTaskRunner(
                     )
                 }
 
+                val stepStartMs = clockMillis()
                 val result = if (isQuestion) {
                     llmProvider.answerScreenQuestion(goal, tree)
                 } else {
                     llmProvider.planNextAction(goal, tree, scratchpad.snapshot())
                 }
+                val llmDoneMs = clockMillis()
 
                 val epochStillFresh = if (a11yService != null) {
                     JarvisAccessibilityService.screenEpoch.value == stepEpoch
@@ -176,6 +185,7 @@ class CloudTaskRunner(
                     circuitBreaker.isEpochFresh(stepEpoch)
                 }
                 if (!epochStillFresh) {
+                    JarvisMetrics.recordCloudStep(step, "epoch_guard", JarvisMetrics.CloudStepOutcome.STALE, stepStartMs, llmDoneMs)
                     stateMachine.halt(HaltReason.StaleScreenEpoch, lastGoal = goal)
                     callbacks.logResult(goal, "Epoch Guard", "Stale Discarded", RiskTier.TIER_1_INSTANT, "Linearizability", startMs, stepEpoch, "")
                     return
@@ -183,6 +193,7 @@ class CloudTaskRunner(
 
                 when (result) {
                     is LlmResult.Failure -> {
+                        JarvisMetrics.recordCloudStep(step, "gemini_ai_logic", JarvisMetrics.CloudStepOutcome.FAILED, stepStartMs, llmDoneMs)
                         stateMachine.halt(
                             HaltReason.Error(result.userMessage, result.technicalDetail),
                             lastGoal = goal
@@ -204,6 +215,7 @@ class CloudTaskRunner(
                         callbacks.recordTokenUsage(result.response.estimatedTokens)
                         val groundedResult = ActionBoundaryParser.groundToTree(result.response.action, tree)
                         if (groundedResult is GroundingResult.Rejected) {
+                            JarvisMetrics.recordCloudStep(step, result.response.modelUsed, JarvisMetrics.CloudStepOutcome.REJECTED, stepStartMs, llmDoneMs)
                             stateMachine.halt(groundedResult.reason, lastGoal = goal)
                             callbacks.logResult(
                                 goal,
@@ -231,6 +243,7 @@ class CloudTaskRunner(
                         val routeLayer = "Layer 2 (${result.response.modelUsed})"
 
                         if (verdict.tier != RiskTier.TIER_1_INSTANT) {
+                            JarvisMetrics.recordCloudStep(step, result.response.modelUsed, JarvisMetrics.CloudStepOutcome.NON_INSTANT, stepStartMs, llmDoneMs)
                             callbacks.onNonInstantAction(
                                 goal,
                                 grounded.action,
@@ -243,6 +256,7 @@ class CloudTaskRunner(
                             )
                             return
                         }
+                        JarvisMetrics.recordCloudStep(step, result.response.modelUsed, JarvisMetrics.CloudStepOutcome.OK, stepStartMs, llmDoneMs)
 
                         val finish = (grounded.action is JarvisAction.Speak && grounded.action.endSession) ||
                             step == MAX_CLOUD_STEPS
