@@ -437,7 +437,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         speech.speak(resultMessage, settings.value.speedPreset.speechRate, settings.value.whisperMode)
         logResult(goal, platformExecutor.resolveAppLabel(action, targetTag), "Done", tier, routeLayer, startMs, epoch, resultMessage)
         if (finishGoal) {
-            stateMachine.halt(HaltReason.Error(resultMessage), lastGoal = goal, completedCleanly = true)
+            stateMachine.halt(HaltReason.Completed(resultMessage), lastGoal = goal)
         }
         return resultMessage
     }

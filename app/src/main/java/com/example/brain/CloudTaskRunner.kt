@@ -15,6 +15,7 @@ import com.example.data.JarvisSettings
 import com.example.perception.AccessibilityTreePruner
 import com.example.perception.JarvisAccessibilityService
 import com.example.perception.UiNodeSnapshot
+import com.example.perception.WindowProtectionSignal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -99,6 +100,26 @@ class CloudTaskRunner(
                     totalStepsEstimate = MAX_CLOUD_STEPS
                 )
 
+                if (tree.protectionSignal != WindowProtectionSignal.NORMAL) {
+                    val detail = when (tree.protectionSignal) {
+                        WindowProtectionSignal.PROTECTED_PASSWORD_FIELD -> "Password or credential field active"
+                        WindowProtectionSignal.EMPTY_OR_SECURE_WINDOW -> "Empty or FLAG_SECURE window"
+                        WindowProtectionSignal.NORMAL -> ""
+                    }
+                    stateMachine.halt(HaltReason.FlagSecureBlocked, lastGoal = goal)
+                    callbacks.logResult(
+                        goal,
+                        "Protected Screen",
+                        "Halted",
+                        RiskTier.BLOCKED_OS_SECURITY,
+                        "Window Guard",
+                        startMs,
+                        stepEpoch,
+                        detail
+                    )
+                    return
+                }
+
                 if (circuitBreaker.recordSnapshotAndCheckLoop(tree.serializedText) == VerificationOutcome.StalledLoopDetected) {
                     stateMachine.halt(HaltReason.CircuitBreakerLoop, lastGoal = goal)
                     callbacks.logResult(goal, "Circuit Breaker", "Halted Loop", RiskTier.TIER_1_INSTANT, "UI Diff Guard", startMs, stepEpoch, "")
@@ -166,7 +187,8 @@ class CloudTaskRunner(
                             return
                         }
                         val grounded = groundedResult as GroundingResult.Grounded
-                        val flagSecure = isSandboxContext && callbacks.simulateFlagSecure()
+                        val flagSecure = (isSandboxContext && callbacks.simulateFlagSecure()) ||
+                            tree.protectionSignal != WindowProtectionSignal.NORMAL
                         val verdict = ActionSafetyGate.classify(
                             action = grounded.action,
                             currentPackage = tree.packageName,

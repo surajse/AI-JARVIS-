@@ -11,7 +11,8 @@
 - [x] Stage 1: Overlay HUD lifecycle controls wired end-to-end (`JarvisOverlayService.start/stop` gated on `Settings.canDrawOverlays`, `isRunning: StateFlow<Boolean>`, persisted `overlayHudEnabled`, live Settings & Caregiver Wizard controls with zero dead-end toggles)
 - [x] Stage 1: Fixed `UiDiffCircuitBreaker` loop-detection bug (strip volatile `epoch=<n>` header before SHA-256 hashing so identical DOMs trip `CircuitBreakerLoop`)
 - [x] Stage 2 prep: Runtime `RECORD_AUDIO` gate on Home Speak button, non-blocking API 33+ `POST_NOTIFICATIONS` request before foreground HUD start, coroutine-managed earcon playback with deterministic `AudioTrack` cleanup, `SpeechRecognizer` error mapper, call-mute guard, and `AcousticEchoCanceler` availability check
-- [x] Stage 1/2 prep: 43/43 unit & Robolectric tests passing (`VoiceReadinessTest`, `CloudTaskRunnerTest`, `ActionSafetyGateTest`, `ActionBoundaryParserTest`, `JarvisStateMachineTest`, `HudOverlaySpecTest`, `AccessibilityTreePrunerTest`, `UiDiffCircuitBreakerTest`, `LocalIntentRouterTest`)
+- [x] Stage 2 prep: Typed `HaltReason.Completed(summary)` (removed `completedCleanly` flag) and live protected-window / sensitive-field detection (`WindowProtectionSignal` for null/empty/password windows) halting `CloudTaskRunner` before LLM calls
+- [x] Stage 1/2 prep: 45/45 unit & Robolectric tests passing (`VoiceReadinessTest`, `CloudTaskRunnerTest`, `ActionSafetyGateTest`, `ActionBoundaryParserTest`, `JarvisStateMachineTest`, `HudOverlaySpecTest`, `AccessibilityTreePrunerTest`, `UiDiffCircuitBreakerTest`, `LocalIntentRouterTest`)
 - [ ] Stage 2: Physical device ADB validation via `scripts/verify-jarvis.sh`
 - [ ] Stage 2: On-device ONNX wake word & `<200ms` hardware-AEC stop spotter
 - [ ] Stage 3: On-demand `MediaProjection` vision fallback + 10-app release APK benchmark suite

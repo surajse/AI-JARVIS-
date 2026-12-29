@@ -150,10 +150,14 @@ class JarvisAccessibilityService : AccessibilityService() {
             isScrollable = node.isScrollable,
             isVisible = node.isVisibleToUser,
             isEnabled = node.isEnabled,
+            isPassword = node.isPassword,
+            isFocused = node.isFocused,
             bounds = NormalizedBounds(rect.left, rect.top, rect.right, rect.bottom),
             children = children
         )
     }
+
+    fun inspectWindowProtection(): WindowProtectionSignal = capturePrunedTree().protectionSignal
 
     companion object {
         @Volatile

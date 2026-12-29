@@ -38,7 +38,6 @@ sealed interface JarvisState {
 
     data class Halted(
         val reason: HaltReason,
-        val lastGoal: String = "",
-        val completedCleanly: Boolean = false
+        val lastGoal: String = ""
     ) : JarvisState
 }

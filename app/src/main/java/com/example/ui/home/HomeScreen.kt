@@ -72,6 +72,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.core.model.HaltReason
 import com.example.core.state.JarvisState
 import com.example.data.JarvisSettings
 import com.example.ui.theme.JarvisThemeExtras
@@ -127,7 +128,7 @@ fun HomeScreen(
         is JarvisState.Listening -> accents.listening
         is JarvisState.Observing, is JarvisState.Executing -> accents.acting
         is JarvisState.AwaitingConfirmation -> accents.confirmStop
-        is JarvisState.Halted -> if (jarvisState.completedCleanly) accents.done else accents.confirmStop
+        is JarvisState.Halted -> if (jarvisState.reason is HaltReason.Completed) accents.done else accents.confirmStop
         is JarvisState.Idle -> when {
             isInCall -> accents.confirmStop
             !isOnline -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -145,7 +146,7 @@ fun HomeScreen(
         is JarvisState.Observing -> "Observing screen…"
         is JarvisState.Executing -> jarvisState.action.summary
         is JarvisState.AwaitingConfirmation -> "Confirm action · Say Stop to cancel"
-        is JarvisState.Halted -> if (jarvisState.completedCleanly) "Verified done" else "Paused safely"
+        is JarvisState.Halted -> if (jarvisState.reason is HaltReason.Completed) "Verified done" else "Paused safely"
     }
 
     Column(

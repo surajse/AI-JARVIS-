@@ -296,4 +296,48 @@ class CloudTaskRunnerTest {
         assertEquals(6 to true, executedSteps.last())
         assertTrue(executedSteps.dropLast(1).all { !it.second })
     }
+
+    @Test
+    fun protectedPasswordWindowHaltsWithFlagSecureWithoutCallingLlm() = runTest {
+        val sm = JarvisStateMachine()
+        val cb = UiDiffCircuitBreaker()
+        val fakeLlm = FakeLlmProvider { _, tree, _ ->
+            LlmResult.Success(
+                LlmPlanResponse(
+                    action = JarvisAction.Speak("Should not run"),
+                    reasoningBrief = "unreachable",
+                    estimatedTokens = 10,
+                    modelUsed = "fake-test"
+                )
+            )
+        }
+        val runner = CloudTaskRunner(fakeLlm, sm, cb, SessionScratchpad())
+        val passwordRoot = UiNodeSnapshot(
+            className = "android.widget.LinearLayout",
+            bounds = NormalizedBounds(0, 0, 1080, 2400),
+            children = listOf(
+                UiNodeSnapshot(
+                    className = "android.widget.EditText",
+                    text = "Enter PIN",
+                    isEditable = true,
+                    isPassword = true,
+                    isFocused = true,
+                    bounds = NormalizedBounds(100, 500, 980, 620)
+                ),
+                UiNodeSnapshot(
+                    className = "android.widget.Button",
+                    text = "Unlock",
+                    isClickable = true,
+                    bounds = NormalizedBounds(100, 700, 980, 820)
+                )
+            )
+        )
+        val callbacks = buildCallbacks(snapshotProvider = { passwordRoot })
+        val initialEpoch = cb.advanceEpoch()
+        runner.run("Unlock screen", isSandboxContext = false, startMs = 0L, initialEpoch = initialEpoch, callbacks = callbacks)
+
+        assertEquals(0, fakeLlm.callCount)
+        val state = sm.state.value
+        assertTrue(state is JarvisState.Halted && state.reason == HaltReason.FlagSecureBlocked)
+    }
 }

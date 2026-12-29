@@ -104,14 +104,12 @@ class JarvisStateMachine {
 
     fun halt(
         reason: HaltReason,
-        lastGoal: String = currentGoal(),
-        completedCleanly: Boolean = false
+        lastGoal: String = currentGoal()
     ) {
         pendingConfirmation.set(null)
         _state.value = JarvisState.Halted(
             reason = reason,
-            lastGoal = lastGoal,
-            completedCleanly = completedCleanly
+            lastGoal = lastGoal
         )
         onHaltCallback.get()?.invoke()
     }

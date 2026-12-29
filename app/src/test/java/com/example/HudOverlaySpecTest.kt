@@ -74,9 +74,10 @@ class HudOverlaySpecTest {
         assertNull(haltedSpec.focusRingBounds)
 
         val doneSpec = JarvisRuntimeHolder.resolveHudSpec(
-            JarvisState.Halted(reason = HaltReason.Error("Done"), lastGoal = "Turn on Wi-Fi", completedCleanly = true)
+            JarvisState.Halted(reason = HaltReason.Completed("Wi-Fi enabled"), lastGoal = "Turn on Wi-Fi")
         )
         assertEquals(HudAccentRole.EMERALD_DONE, doneSpec.accentRole)
+        assertEquals("Wi-Fi enabled", doneSpec.statusText)
         assertFalse(doneSpec.showStopButton)
         assertFalse(doneSpec.isInteractive)
         assertNull(doneSpec.focusRingBounds)

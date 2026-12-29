@@ -148,6 +148,7 @@ sealed interface HaltReason {
     data class NetworkOffline(val lastStep: Int) : HaltReason
     data class DailyTokenCapReached(val limit: Int) : HaltReason
     data object AutoSleepTimeout : HaltReason
+    data class Completed(val summary: String) : HaltReason
     data class Error(val userMessage: String, val technicalDetail: String = "") : HaltReason
 }
 

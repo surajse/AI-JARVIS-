@@ -2,6 +2,12 @@ package com.example.perception
 
 import com.example.core.model.NormalizedBounds
 
+enum class WindowProtectionSignal {
+    NORMAL,
+    PROTECTED_PASSWORD_FIELD,
+    EMPTY_OR_SECURE_WINDOW
+}
+
 data class UiNodeSnapshot(
     val className: String,
     val viewId: String? = null,
@@ -12,6 +18,8 @@ data class UiNodeSnapshot(
     val isScrollable: Boolean = false,
     val isVisible: Boolean = true,
     val isEnabled: Boolean = true,
+    val isPassword: Boolean = false,
+    val isFocused: Boolean = false,
     val bounds: NormalizedBounds = NormalizedBounds(0, 0, 100, 100),
     val children: List<UiNodeSnapshot> = emptyList()
 )
@@ -33,7 +41,8 @@ data class PrunedUiTree(
     val nodes: List<IndexedUiNode>,
     val serializedText: String,
     val estimatedTokens: Int,
-    val needsVisionFallback: Boolean
+    val needsVisionFallback: Boolean,
+    val protectionSignal: WindowProtectionSignal = WindowProtectionSignal.NORMAL
 )
 
 /**
@@ -62,7 +71,8 @@ object AccessibilityTreePruner {
                 nodes = emptyList(),
                 serializedText = emptyText,
                 estimatedTokens = estimateTokens(emptyText),
-                needsVisionFallback = true
+                needsVisionFallback = true,
+                protectionSignal = WindowProtectionSignal.EMPTY_OR_SECURE_WINDOW
             )
         }
 
@@ -139,14 +149,49 @@ object AccessibilityTreePruner {
         val serialized = builder.toString().trimEnd()
         val interactiveCount = keptNodes.count { it.isClickable || it.isEditable || it.isScrollable }
 
+        val protection = detectWindowProtection(root = root, interactiveCount = interactiveCount, usableNodeCount = keptNodes.size)
+
         return PrunedUiTree(
             packageName = packageName,
             epoch = epoch,
             nodes = keptNodes.sortedBy { it.nodeId },
             serializedText = serialized,
             estimatedTokens = estimateTokens(serialized),
-            needsVisionFallback = interactiveCount < MIN_NODES_BEFORE_VISION_FALLBACK && keptNodes.size < MIN_NODES_BEFORE_VISION_FALLBACK
+            needsVisionFallback = interactiveCount < MIN_NODES_BEFORE_VISION_FALLBACK && keptNodes.size < MIN_NODES_BEFORE_VISION_FALLBACK,
+            protectionSignal = protection
         )
+    }
+
+    fun detectWindowProtection(
+        root: UiNodeSnapshot?,
+        interactiveCount: Int,
+        usableNodeCount: Int
+    ): WindowProtectionSignal {
+        if (root == null || usableNodeCount == 0) {
+            return WindowProtectionSignal.EMPTY_OR_SECURE_WINDOW
+        }
+        var hasVisiblePasswordField = false
+        var hasFocusedPasswordField = false
+
+        fun scan(node: UiNodeSnapshot) {
+            if (!node.isVisible) return
+            if (node.isPassword) {
+                hasVisiblePasswordField = true
+                if (node.isFocused) {
+                    hasFocusedPasswordField = true
+                }
+            }
+            for (child in node.children) {
+                scan(child)
+            }
+        }
+
+        scan(root)
+        return when {
+            hasFocusedPasswordField -> WindowProtectionSignal.PROTECTED_PASSWORD_FIELD
+            hasVisiblePasswordField && interactiveCount <= 3 -> WindowProtectionSignal.PROTECTED_PASSWORD_FIELD
+            else -> WindowProtectionSignal.NORMAL
+        }
     }
 
     fun estimateTokens(text: String): Int = (text.length + APPROX_CHARS_PER_TOKEN - 1) / APPROX_CHARS_PER_TOKEN

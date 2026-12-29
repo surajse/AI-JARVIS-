@@ -81,9 +81,9 @@ object JarvisRuntimeHolder {
         }
 
         is JarvisState.Halted -> {
-            if (state.completedCleanly) {
+            if (state.reason is HaltReason.Completed) {
                 HudRenderSpec(
-                    statusText = "Done",
+                    statusText = state.reason.summary.ifBlank { "Done" },
                     accentRole = HudAccentRole.EMERALD_DONE,
                     showStopButton = false,
                     isInteractive = false,
@@ -111,6 +111,7 @@ object JarvisRuntimeHolder {
         is HaltReason.NetworkOffline -> "Offline (step ${reason.lastStep})"
         is HaltReason.DailyTokenCapReached -> "Daily cap reached (${reason.limit})"
         HaltReason.AutoSleepTimeout -> "Sleeping"
+        is HaltReason.Completed -> reason.summary.ifBlank { "Done" }
         is HaltReason.Error -> reason.userMessage.ifBlank { "Halted" }
     }
 }

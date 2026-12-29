@@ -298,21 +298,21 @@ fun JarvisTopPillHud(
             }
 
             is JarvisState.Halted -> {
-                val accent = if (current.completedCleanly) accents.done else accents.confirmStop
-                val icon = if (current.completedCleanly) Icons.Rounded.CheckCircle else Icons.Rounded.Close
-                val headline = when {
-                    current.completedCleanly -> (current.reason as? HaltReason.Error)?.userMessage ?: "Done."
-                    current.reason is HaltReason.UserKillSwitch -> "Stopped immediately."
-                    current.reason is HaltReason.ActivePhoneCall -> "Muted during active phone call."
-                    current.reason is HaltReason.FlagSecureBlocked -> "Protected screen (FLAG_SECURE). Paused."
-                    current.reason is HaltReason.BlockedPackage -> "Blocked app protection active."
-                    current.reason is HaltReason.CircuitBreakerLoop -> "Stopped — screen did not change."
-                    current.reason is HaltReason.StaleScreenEpoch -> "Screen changed mid-step. Discarded."
-                    current.reason is HaltReason.NetworkOffline -> "Offline — local commands ready."
-                    current.reason is HaltReason.DailyTokenCapReached -> "Daily token cap reached (${current.reason.limit})."
-                    current.reason is HaltReason.AutoSleepTimeout -> "Returned to sleep."
-                    current.reason is HaltReason.Error -> current.reason.userMessage
-                    else -> "Halted."
+                val isCompleted = current.reason is HaltReason.Completed
+                val accent = if (isCompleted) accents.done else accents.confirmStop
+                val icon = if (isCompleted) Icons.Rounded.CheckCircle else Icons.Rounded.Close
+                val headline = when (val reason = current.reason) {
+                    is HaltReason.Completed -> reason.summary.ifBlank { "Done." }
+                    HaltReason.UserKillSwitch -> "Stopped immediately."
+                    HaltReason.ActivePhoneCall -> "Muted during active phone call."
+                    HaltReason.FlagSecureBlocked -> "Protected screen (FLAG_SECURE). Paused."
+                    is HaltReason.BlockedPackage -> "Blocked app protection active."
+                    HaltReason.CircuitBreakerLoop -> "Stopped — screen did not change."
+                    HaltReason.StaleScreenEpoch -> "Screen changed mid-step. Discarded."
+                    is HaltReason.NetworkOffline -> "Offline — local commands ready."
+                    is HaltReason.DailyTokenCapReached -> "Daily token cap reached (${reason.limit})."
+                    HaltReason.AutoSleepTimeout -> "Returned to sleep."
+                    is HaltReason.Error -> reason.userMessage
                 }
                 HudPillFrame(borderColor = accent) {
                     Row(
@@ -323,7 +323,7 @@ fun JarvisTopPillHud(
                     ) {
                         Icon(
                             imageVector = icon,
-                            contentDescription = if (current.completedCleanly) "Done" else "Halted",
+                            contentDescription = if (isCompleted) "Done" else "Halted",
                             tint = accent,
                             modifier = Modifier.size(20.dp)
                         )
