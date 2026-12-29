@@ -42,6 +42,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.BlockedAppEntity
 import com.example.data.JarvisSettings
 import com.example.data.SpeedPreset
+import com.example.ui.setup.SettingsIntentLauncher
+import com.example.ui.setup.SettingsLaunchResult
 import com.example.ui.theme.JarvisThemeExtras
 import com.example.voice.StopSpotterState
 import com.example.voice.StopSpotterStatus
@@ -64,6 +66,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var overlayLaunchNotice by remember { mutableStateOf<String?>(null) }
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { onSyncOverlay() }
@@ -72,6 +75,7 @@ fun SettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 canDrawOverlays = Settings.canDrawOverlays(context)
+                overlayLaunchNotice = null
                 onSyncOverlay()
             }
         }
@@ -158,7 +162,13 @@ fun SettingsScreen(
                                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                                 Uri.parse("package:${context.packageName}")
                             )
-                            runCatching { context.startActivity(intent) }
+                            overlayLaunchNotice = when (
+                                val result = SettingsIntentLauncher.launchSettingsSafely(context, intent, "Overlay Settings")
+                            ) {
+                                SettingsLaunchResult.OpenedPrimary -> null
+                                SettingsLaunchResult.OpenedFallback -> "Opened App Info instead — locate Overlay Settings there."
+                                is SettingsLaunchResult.Failed -> result.userMessage
+                            }
                         },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
@@ -166,6 +176,14 @@ fun SettingsScreen(
                             .testTag("settings_grant_overlay_button")
                     ) {
                         Text("Grant Overlay Permission")
+                    }
+                    overlayLaunchNotice?.let { notice ->
+                        Text(
+                            text = notice,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accents.confirmStop,
+                            modifier = Modifier.testTag("settings_overlay_error_text")
+                        )
                     }
                 }
             }

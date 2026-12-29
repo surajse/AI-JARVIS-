@@ -268,10 +268,12 @@ class JarvisOverlayService : Service() {
         scope.cancel()
         pillContainer?.let { view ->
             runCatching { windowManager?.removeView(view) }
+                .onFailure { e -> Log.w(TAG, "Failed to remove pill overlay view", e) }
         }
         focusRingView?.let { view ->
             view.updateBounds(null)
             runCatching { windowManager?.removeView(view) }
+                .onFailure { e -> Log.w(TAG, "Failed to remove focus ring overlay view", e) }
         }
         pillContainer = null
         pillParams = null

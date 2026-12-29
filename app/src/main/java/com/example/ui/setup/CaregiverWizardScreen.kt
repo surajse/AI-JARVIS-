@@ -77,6 +77,15 @@ fun CaregiverWizardScreen(
     val accents = JarvisThemeExtras.colors
 
     var permState by remember { mutableStateOf(readPermissions(context)) }
+    var launchNotice by remember { mutableStateOf<String?>(null) }
+
+    val openSettings: (Intent, String) -> Unit = { intent, label ->
+        launchNotice = when (val result = SettingsIntentLauncher.launchSettingsSafely(context, intent, label)) {
+            SettingsLaunchResult.OpenedPrimary -> null
+            SettingsLaunchResult.OpenedFallback -> "Opened App Info instead — locate $label there."
+            is SettingsLaunchResult.Failed -> result.userMessage
+        }
+    }
 
     val micLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -88,6 +97,7 @@ fun CaregiverWizardScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 permState = readPermissions(context)
+                launchNotice = null
                 onSyncOverlay()
             }
         }
@@ -131,6 +141,24 @@ fun CaregiverWizardScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            launchNotice?.let { notice ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, accents.confirmStop),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("wizard_settings_error_banner")
+                ) {
+                    Text(
+                        text = notice,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = accents.confirmStop,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
             WizardStepCard(
                 stepNumber = 1,
                 title = "Allow Restricted Settings",
@@ -141,7 +169,7 @@ fun CaregiverWizardScreen(
                     val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                         data = Uri.fromParts("package", context.packageName, null)
                     }
-                    runCatching { context.startActivity(intent) }
+                    openSettings(intent, "App Info")
                 },
                 testTag = "wizard_step1_button"
             )
@@ -153,7 +181,7 @@ fun CaregiverWizardScreen(
                 isComplete = permState.accessibilityEnabled,
                 actionLabel = "Accessibility Settings",
                 onAction = {
-                    runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    openSettings(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), "Accessibility Settings")
                 },
                 testTag = "wizard_step2_button"
             )
@@ -185,7 +213,7 @@ fun CaregiverWizardScreen(
                                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                                 Uri.parse("package:${context.packageName}")
                             )
-                            runCatching { context.startActivity(intent) }
+                            openSettings(intent, "Overlay Settings")
                         }
                     }
                 },
@@ -203,7 +231,7 @@ fun CaregiverWizardScreen(
                             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                             Uri.parse("package:${context.packageName}")
                         )
-                        runCatching { context.startActivity(intent) }
+                        openSettings(intent, "Overlay Settings")
                     }
                 },
                 testTag = "wizard_step3_button"
@@ -216,8 +244,7 @@ fun CaregiverWizardScreen(
                 isComplete = permState.batteryUnrestricted,
                 actionLabel = "Unrestricted Battery",
                 onAction = {
-                    val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                    runCatching { context.startActivity(intent) }
+                    openSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS), "Battery Settings")
                 },
                 testTag = "wizard_step4_button"
             )
