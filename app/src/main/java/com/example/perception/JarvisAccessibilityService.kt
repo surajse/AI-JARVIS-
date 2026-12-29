@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
@@ -58,16 +59,27 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     fun capturePrunedTree(): PrunedUiTree {
         val root = rootInActiveWindow
-        val snapshot = root?.let { toSnapshot(it, depth = 0) }
-        val pkg = root?.packageName?.toString().orEmpty().ifEmpty { lastPackageName }
-        return AccessibilityTreePruner.prune(
-            packageName = pkg,
-            root = snapshot,
-            epoch = _screenEpoch.value
-        )
+        return try {
+            val snapshot = root?.let { toSnapshot(it, depth = 0) }
+            val pkg = root?.packageName?.toString().orEmpty().ifEmpty { lastPackageName }
+            AccessibilityTreePruner.prune(
+                packageName = pkg,
+                root = snapshot,
+                epoch = _screenEpoch.value
+            )
+        } finally {
+            recycleIfLegacy(root)
+        }
     }
 
-    fun currentPackage(): String = rootInActiveWindow?.packageName?.toString().orEmpty().ifEmpty { lastPackageName }
+    fun currentPackage(): String {
+        val root = rootInActiveWindow
+        return try {
+            root?.packageName?.toString().orEmpty().ifEmpty { lastPackageName }
+        } finally {
+            recycleIfLegacy(root)
+        }
+    }
 
     fun performTap(x: Float, y: Float, durationMs: Long = 90L): Boolean {
         val path = Path().apply { moveTo(x, y) }
@@ -110,24 +122,37 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     fun setTextByNodeLabel(label: String, text: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        val target = findEditableNode(root, label.lowercase()) ?: return false
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        return try {
+            performSetTextOnMatch(root, label.lowercase(), args)
+        } finally {
+            recycleIfLegacy(root)
+        }
     }
 
-    private fun findEditableNode(node: AccessibilityNodeInfo, labelHint: String): AccessibilityNodeInfo? {
+    private fun performSetTextOnMatch(
+        node: AccessibilityNodeInfo,
+        labelHint: String,
+        args: Bundle
+    ): Boolean {
         if (node.isEditable) {
             val combined = "${node.text?.toString().orEmpty()} ${node.contentDescription?.toString().orEmpty()} ${node.viewIdResourceName.orEmpty()}".lowercase()
-            if (labelHint.isBlank() || labelHint in combined) return node
+            if (labelHint.isBlank() || labelHint in combined) {
+                return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            }
         }
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            val match = findEditableNode(child, labelHint)
-            if (match != null) return match
+            val handled = try {
+                performSetTextOnMatch(child, labelHint, args)
+            } finally {
+                recycleIfLegacy(child)
+            }
+            if (handled) return true
         }
-        return null
+        return false
     }
 
     private fun toSnapshot(node: AccessibilityNodeInfo, depth: Int): UiNodeSnapshot {
@@ -135,7 +160,12 @@ class JarvisAccessibilityService : AccessibilityService() {
         node.getBoundsInScreen(rect)
         val children = if (depth < 14) {
             (0 until node.childCount).mapNotNull { idx ->
-                node.getChild(idx)?.let { toSnapshot(it, depth + 1) }
+                val child = node.getChild(idx) ?: return@mapNotNull null
+                try {
+                    toSnapshot(child, depth + 1)
+                } finally {
+                    recycleIfLegacy(child)
+                }
             }
         } else {
             emptyList()
@@ -155,6 +185,14 @@ class JarvisAccessibilityService : AccessibilityService() {
             bounds = NormalizedBounds(rect.left, rect.top, rect.right, rect.bottom),
             children = children
         )
+    }
+
+    private fun recycleIfLegacy(node: AccessibilityNodeInfo?) {
+        if (node != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            @Suppress("DEPRECATION")
+            runCatching { node.recycle() }
+                .onFailure { e -> Log.w(TAG, "Node recycle skipped: ${e.message}") }
+        }
     }
 
     fun inspectWindowProtection(): WindowProtectionSignal = capturePrunedTree().protectionSignal
