@@ -78,6 +78,7 @@ fun JarvisApp(
     val isInCall by viewModel.isInCall.collectAsStateWithLifecycle()
     val a11yConnected by viewModel.accessibilityConnected.collectAsStateWithLifecycle()
     val overlayRunning by viewModel.overlayRunning.collectAsStateWithLifecycle()
+    val spotterStatus by viewModel.spotterStatus.collectAsStateWithLifecycle()
     val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
     val macros by viewModel.macros.collectAsStateWithLifecycle()
     val aliases by viewModel.aliases.collectAsStateWithLifecycle()
@@ -229,6 +230,7 @@ fun JarvisApp(
                             JarvisRoute.SETTINGS -> SettingsScreen(
                                 settings = settings,
                                 overlayRunning = overlayRunning,
+                                spotterStatus = spotterStatus,
                                 blockedApps = blockedApps,
                                 onUpdateSettings = viewModel::updateSettings,
                                 onSelectSpeed = viewModel::setSpeedPreset,

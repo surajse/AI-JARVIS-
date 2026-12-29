@@ -1,8 +1,11 @@
 package com.example.ui.settings
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -40,12 +43,14 @@ import com.example.data.BlockedAppEntity
 import com.example.data.JarvisSettings
 import com.example.data.SpeedPreset
 import com.example.ui.theme.JarvisThemeExtras
-import com.example.voice.JarvisSpeechAndEarcon
+import com.example.voice.StopSpotterState
+import com.example.voice.StopSpotterStatus
 
 @Composable
 fun SettingsScreen(
     settings: JarvisSettings,
     overlayRunning: Boolean,
+    spotterStatus: StopSpotterStatus,
     blockedApps: List<BlockedAppEntity>,
     onUpdateSettings: ((JarvisSettings) -> JarvisSettings) -> Unit,
     onSelectSpeed: (SpeedPreset) -> Unit,
@@ -59,6 +64,9 @@ fun SettingsScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { onSyncOverlay() }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -160,16 +168,64 @@ fun SettingsScreen(
                         Text("Grant Overlay Permission")
                     }
                 }
-                val aecReady = remember { JarvisSpeechAndEarcon.isHardwareAecAvailable() }
+            }
+
+            // Voice Kill-Switch & Hardware AEC Spotter
+            SettingsSectionCard("Voice Kill-Switch & AEC Spotter") {
+                val stateLabel = when (spotterStatus.state) {
+                    StopSpotterState.LISTENING -> "Active · listening for local kill-words"
+                    StopSpotterState.MUTED_IN_CALL -> "Paused · muted during active phone call"
+                    StopSpotterState.NEEDS_MIC_PERMISSION -> "Microphone permission required"
+                    StopSpotterState.AUDIO_UNAVAILABLE -> "Audio input unavailable on this device"
+                    StopSpotterState.NO_PCM_MODEL -> "Transcript kill-switch ready · awaiting PCM model"
+                    StopSpotterState.STOPPED -> "Stopped"
+                }
                 Text(
-                    text = if (aecReady) {
-                        "Hardware echo canceller (AEC): Available for stop-word spotter."
-                    } else {
-                        "Hardware echo canceller (AEC): Unavailable on this device."
+                    text = stateLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = when (spotterStatus.state) {
+                        StopSpotterState.LISTENING -> accents.done
+                        StopSpotterState.MUTED_IN_CALL,
+                        StopSpotterState.NEEDS_MIC_PERMISSION,
+                        StopSpotterState.AUDIO_UNAVAILABLE -> accents.acting
+                        StopSpotterState.NO_PCM_MODEL,
+                        StopSpotterState.STOPPED -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                    modifier = Modifier.testTag("settings_spotter_state_text")
+                )
+                val aecLabel = when {
+                    spotterStatus.aecAttached -> "Hardware AEC: Available & attached"
+                    spotterStatus.aecAvailable -> "Hardware AEC: Available (standby)"
+                    else -> "Hardware AEC: Unavailable on this device"
+                }
+                Text(
+                    text = aecLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Text(
+                    text = "Detector: ${spotterStatus.detectorName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                spotterStatus.lastKillLatencyMs?.let { latencyMs ->
+                    Text(
+                        text = "Last local kill-switch latency: ${latencyMs}ms",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accents.done
+                    )
+                }
+                if (!spotterStatus.hasMicPermission) {
+                    OutlinedButton(
+                        onClick = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_grant_mic_button")
+                    ) {
+                        Text("Grant Microphone Permission")
+                    }
+                }
             }
 
             // Safety & Audio Feedback

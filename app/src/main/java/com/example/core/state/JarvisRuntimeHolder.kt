@@ -2,6 +2,10 @@ package com.example.core.state
 
 import com.example.core.model.HaltReason
 import com.example.core.model.NormalizedBounds
+import com.example.voice.StopSpotterStatus
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 enum class HudAccentRole {
     IDLE,
@@ -26,6 +30,12 @@ data class HudRenderSpec(
  */
 object JarvisRuntimeHolder {
     val stateMachine: JarvisStateMachine = JarvisStateMachine()
+    private val _spotterStatus = MutableStateFlow(StopSpotterStatus())
+    val spotterStatus: StateFlow<StopSpotterStatus> = _spotterStatus.asStateFlow()
+
+    fun updateSpotterStatus(status: StopSpotterStatus) {
+        _spotterStatus.value = status
+    }
 
     fun requestKillSwitch() {
         stateMachine.halt(HaltReason.UserKillSwitch)

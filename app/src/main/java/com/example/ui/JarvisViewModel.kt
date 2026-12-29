@@ -33,12 +33,16 @@ import com.example.data.SpeedPreset
 import com.example.perception.JarvisAccessibilityService
 import com.example.perception.JarvisPlatformExecutor
 import com.example.ui.hud.JarvisOverlayService
+import com.example.voice.AecAudioSpotter
 import com.example.voice.ContactAliasRecord
 import com.example.voice.EarconType
 import com.example.voice.JarvisSpeechAndEarcon
 import com.example.voice.LocalIntentRouter
 import com.example.voice.LocalRouteResult
 import com.example.voice.MacroRecord
+import com.example.voice.StopSpotterState
+import com.example.voice.StopSpotterStatus
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,11 +79,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val llmProvider: LlmProvider = GeminiAiLogicProvider()
     private val platformExecutor = JarvisPlatformExecutor(context)
     private val cloudTaskRunner = CloudTaskRunner(llmProvider, stateMachine, circuitBreaker, scratchpad)
-
+    private val stopSpotter = AecAudioSpotter(context, onStatusChanged = JarvisRuntimeHolder::updateSpotterStatus, onKillDetected = { JarvisRuntimeHolder.requestKillSwitch() })
     val jarvisState: StateFlow<JarvisState> = stateMachine.state
     val settings: StateFlow<JarvisSettings> = preferences.settings
     val accessibilityConnected: StateFlow<Boolean> = JarvisAccessibilityService.isConnected
     val overlayRunning: StateFlow<Boolean> = JarvisOverlayService.isRunning
+    val spotterStatus: StateFlow<StopSpotterStatus> = JarvisRuntimeHolder.spotterStatus
 
     val auditLogs: StateFlow<List<AuditLogEntity>> = repository.auditLogs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -118,12 +123,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     init {
         stateMachine.registerHaltHook {
             cancelActiveJob()
-            speech.stopListening()
-            speech.stopSpeaking()
             scratchpad.clear()
             _sandboxState.update { it.copy(highlightedTargetTag = null) }
+            viewModelScope.launch(Dispatchers.Main.immediate) { speech.stopListening(); speech.stopSpeaking() }
         }
         platformExecutor.registerNetworkCallback(networkCallback)
+        stopSpotter.start()
         viewModelScope.launch { repository.seedDefaultsIfEmpty() }
     }
 
@@ -145,10 +150,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         stateMachine.startListening()
         resetAutoSleepTimer()
         speech.startListening(
-            onPartial = { partial ->
-                if (LocalIntentRouter.isKillSwitch(partial)) triggerKillSwitch()
-                else stateMachine.updateTranscript(partial)
-            },
+            onPartial = { partial -> if (!stopSpotter.onTranscriptFragment(partial) && spotterStatus.value.state != StopSpotterState.MUTED_IN_CALL) stateMachine.updateTranscript(partial) },
             onFinal = { finalText -> submitCommand(finalText) },
             onError = { err -> stateMachine.halt(HaltReason.Error(err)) }
         )
@@ -249,26 +251,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         _sandboxState.update { it.copy(highlightedTargetTag = null, lastSandboxStatus = "Stopped immediately by kill-switch.") }
     }
 
-    fun dismissBanner() {
-        stateMachine.returnToIdle()
+    fun dismissBanner() { stateMachine.returnToIdle() }
+    fun setSandboxFlagSecure(enabled: Boolean) = _sandboxState.update {
+        it.copy(simulateFlagSecure = enabled, lastSandboxStatus = if (enabled) "FLAG_SECURE simulation ON — automated taps will halt cleanly." else "FLAG_SECURE simulation OFF.")
     }
-
-    fun setSandboxFlagSecure(enabled: Boolean) {
-        _sandboxState.update {
-            it.copy(
-                simulateFlagSecure = enabled,
-                lastSandboxStatus = if (enabled) "FLAG_SECURE simulation ON — automated taps will halt cleanly." else "FLAG_SECURE simulation OFF."
-            )
-        }
-    }
-
-    fun updateSandboxNote(text: String) {
-        _sandboxState.update { it.copy(noteText = text) }
-    }
-
-    fun resetSandboxItems() {
-        _sandboxState.update { it.copy(practiceItemsCount = 5, lastSandboxStatus = "Practice items restored to 5.") }
-    }
+    fun updateSandboxNote(text: String) { _sandboxState.update { it.copy(noteText = text) } }
+    fun resetSandboxItems() = _sandboxState.update { it.copy(practiceItemsCount = 5, lastSandboxStatus = "Practice items restored to 5.") }
 
     fun updateSettings(transform: (JarvisSettings) -> JarvisSettings) = preferences.update(transform)
     fun setSpeedPreset(preset: SpeedPreset) = preferences.update { it.copy(speedPreset = preset) }
@@ -300,15 +288,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             preferences.update { it.copy(overlayHudEnabled = false) }
             JarvisOverlayService.stop(context)
         }
+        stopSpotter.refreshStatus()
     }
-    fun saveMacro(triggerPhrase: String, targetCommand: String, description: String) =
-        viewModelScope.launch { repository.saveMacro(triggerPhrase, targetCommand, description) }
+    fun saveMacro(triggerPhrase: String, targetCommand: String, description: String) = viewModelScope.launch { repository.saveMacro(triggerPhrase, targetCommand, description) }
     fun deleteMacro(id: Long) = viewModelScope.launch { repository.deleteMacro(id) }
-    fun saveAlias(alias: String, displayName: String, phoneNumber: String) =
-        viewModelScope.launch { repository.saveAlias(alias, displayName, phoneNumber) }
+    fun saveAlias(alias: String, displayName: String, phoneNumber: String) = viewModelScope.launch { repository.saveAlias(alias, displayName, phoneNumber) }
     fun deleteAlias(id: Long) = viewModelScope.launch { repository.deleteAlias(id) }
-    fun toggleBlockedApp(app: BlockedAppEntity, blocked: Boolean) =
-        viewModelScope.launch { repository.setBlockedApp(app, blocked) }
+    fun toggleBlockedApp(app: BlockedAppEntity, blocked: Boolean) = viewModelScope.launch { repository.setBlockedApp(app, blocked) }
     fun clearAuditLogs() = viewModelScope.launch { repository.clearLogs() }
 
     private fun runCloudBrain(goal: String, isSandboxContext: Boolean, startMs: Long, initialEpoch: Long) {
@@ -484,6 +470,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         super.onCleared()
         cancelActiveJob()
         autoSleepJob?.cancel()
+        stopSpotter.release()
         speech.release()
         platformExecutor.unregisterNetworkCallback(networkCallback)
     }
