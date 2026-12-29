@@ -30,6 +30,7 @@ import com.example.data.JarvisRepository
 import com.example.data.JarvisSettings
 import com.example.data.MacroEntity
 import com.example.data.SpeedPreset
+import com.example.perception.ExecutionOutcome
 import com.example.perception.JarvisAccessibilityService
 import com.example.perception.JarvisPlatformExecutor
 import com.example.ui.hud.JarvisOverlayService
@@ -405,7 +406,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         targetTag: String?,
         targetBounds: NormalizedBounds?,
         finishGoal: Boolean
-    ): String {
+    ): ExecutionOutcome {
         stateMachine.beginExecuting(goal, action, step, totalSteps, targetBounds)
         if (targetTag != null) {
             _sandboxState.update { it.copy(highlightedTargetTag = targetTag) }
@@ -413,19 +414,29 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         speech.playEarcon(EarconType.TAP, settings.value.earconsEnabled)
         delay(settings.value.speedPreset.focusRingMs)
 
-        val resultMessage = platformExecutor.performAction(
+        val outcome = platformExecutor.performAction(
             action = action,
             targetTag = targetTag,
             onSandboxUpdate = { transform -> _sandboxState.update(transform) }
         )
-        _sandboxState.update { it.copy(highlightedTargetTag = null, lastSandboxStatus = resultMessage) }
-        _lastAssistantReply.value = resultMessage
-        speech.speak(resultMessage, settings.value.speedPreset.speechRate, settings.value.whisperMode)
-        logResult(goal, platformExecutor.resolveAppLabel(action, targetTag), "Done", tier, routeLayer, startMs, epoch, resultMessage)
-        if (finishGoal) {
-            stateMachine.halt(HaltReason.Completed(resultMessage), lastGoal = goal)
+        val appLabel = platformExecutor.resolveAppLabel(action, targetTag)
+        when (outcome) {
+            is ExecutionOutcome.Succeeded -> {
+                _sandboxState.update { it.copy(highlightedTargetTag = null, lastSandboxStatus = outcome.message) }
+                _lastAssistantReply.value = outcome.message
+                speech.speak(outcome.message, settings.value.speedPreset.speechRate, settings.value.whisperMode)
+                logResult(goal, appLabel, "Done", tier, routeLayer, startMs, epoch, outcome.message)
+                if (finishGoal) stateMachine.halt(HaltReason.Completed(outcome.message), lastGoal = goal)
+            }
+            is ExecutionOutcome.Failed -> {
+                _sandboxState.update { it.copy(highlightedTargetTag = null, lastSandboxStatus = outcome.userMessage) }
+                _lastAssistantReply.value = outcome.userMessage
+                speech.speak(outcome.userMessage, settings.value.speedPreset.speechRate, settings.value.whisperMode)
+                logResult(goal, appLabel, if (outcome.needsSetup) "Needs Setup" else "Failed", tier, routeLayer, startMs, epoch, outcome.userMessage)
+                stateMachine.halt(HaltReason.Error(outcome.userMessage), lastGoal = goal)
+            }
         }
-        return resultMessage
+        return outcome
     }
 
     private fun logResult(

@@ -10,14 +10,44 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
+import android.util.Log
 import com.example.core.model.HardwareCmd
 import com.example.core.model.JarvisAction
 import com.example.core.model.NavAction
+import com.example.core.model.ScrollDir
 import com.example.ui.SandboxUiState
+
+private const val TAG = "JarvisPlatformExecutor"
+
+/**
+ * Typed outcome for every platform/sandbox action so failed gestures, missing permissions,
+ * or unavailable hardware never masquerade as [com.example.core.model.HaltReason.Completed].
+ */
+sealed interface ExecutionOutcome {
+    data class Succeeded(val message: String) : ExecutionOutcome
+    data class Failed(
+        val userMessage: String,
+        val needsSetup: Boolean = false
+    ) : ExecutionOutcome
+}
+
+internal data class PlatformDispatchHooks(
+    val a11yConnected: Boolean,
+    val performGlobalNav: (Int) -> Boolean,
+    val performScroll: (ScrollDir) -> Boolean,
+    val performTap: (Float, Float) -> Boolean,
+    val setTextByLabel: (String, String) -> Boolean,
+    val displaySizePx: () -> Pair<Int, Int>,
+    val launchDialer: (String) -> Result<Unit>,
+    val launchIntent: (JarvisAction.OpenIntent) -> Result<Unit>,
+    val setTorchMode: (Boolean) -> Result<Unit>,
+    val adjustVolume: (HardwareCmd) -> Result<Unit>,
+    val readBatteryPercent: () -> Int?
+)
 
 /**
  * Executes verified [JarvisAction] commands against Android platform APIs and
- * the active [JarvisAccessibilityService], keeping [com.example.ui.JarvisViewModel] concise.
+ * the active [JarvisAccessibilityService], returning explicit [ExecutionOutcome] values.
  */
 class JarvisPlatformExecutor(private val context: Context) {
 
@@ -27,8 +57,9 @@ class JarvisPlatformExecutor(private val context: Context) {
     fun performAction(
         action: JarvisAction,
         targetTag: String?,
+        isSandboxContext: Boolean = targetTag != null,
         onSandboxUpdate: ((SandboxUiState) -> SandboxUiState) -> Unit
-    ): String {
+    ): ExecutionOutcome {
         if (targetTag != null) {
             return when (targetTag) {
                 "sandbox_safe_btn" -> {
@@ -37,73 +68,51 @@ class JarvisPlatformExecutor(private val context: Context) {
                         nextCount = state.safeCounter + 1
                         state.copy(safeCounter = nextCount)
                     }
-                    "Counter incremented to $nextCount."
+                    ExecutionOutcome.Succeeded("Counter incremented to $nextCount.")
                 }
                 "sandbox_tier2_btn" -> {
                     onSandboxUpdate { it.copy(sentMessages = it.sentMessages + 1) }
-                    "Test message sent to Mom after 3s safety countdown."
+                    ExecutionOutcome.Succeeded("Test message sent to Mom after 3s safety countdown.")
                 }
                 "sandbox_tier3_btn" -> {
                     onSandboxUpdate { it.copy(practiceItemsCount = 0) }
-                    "All practice items cleared after explicit confirmation."
+                    ExecutionOutcome.Succeeded("All practice items cleared after explicit confirmation.")
                 }
-                else -> "Sandbox action completed."
+                else -> ExecutionOutcome.Failed("Unknown sandbox control: $targetTag.")
             }
         }
 
         val a11y = JarvisAccessibilityService.instance
-        return when (action) {
-            is JarvisAction.HardwareControl -> handleHardwareCommand(action.command)
-            is JarvisAction.Navigate -> {
-                val ok = when (action.target) {
-                    NavAction.BACK -> a11y?.performGlobalNav(AccessibilityService.GLOBAL_ACTION_BACK)
-                    NavAction.HOME -> a11y?.performGlobalNav(AccessibilityService.GLOBAL_ACTION_HOME)
-                    NavAction.RECENTS -> a11y?.performGlobalNav(AccessibilityService.GLOBAL_ACTION_RECENTS)
-                    NavAction.NOTIFICATIONS -> a11y?.performGlobalNav(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
-                } == true
-                if (ok) "Done: ${action.summary}." else "Enable Accessibility in Caregiver Setup for ${action.summary}."
-            }
-            is JarvisAction.Scroll -> {
-                val ok = a11y?.performScroll(action.direction) == true
-                if (ok) "Scrolled ${action.direction.name.lowercase()}." else "Enable Accessibility in Caregiver Setup to scroll across apps."
-            }
-            is JarvisAction.OpenIntent -> launchIntentSafely(action)
-            is JarvisAction.EmergencySos -> {
-                val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${action.phoneNumber ?: ""}")).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                runCatching { context.startActivity(dialIntent) }
-                "Emergency SOS ready for ${action.caregiverLabel}."
-            }
-            is JarvisAction.TypeText -> {
-                val ok = a11y?.setTextByNodeLabel(action.targetLabel, action.text) == true
-                if (ok) "Typed into ${action.targetLabel}." else {
-                    onSandboxUpdate { it.copy(noteText = action.text) }
-                    "Drafted note locally in Practice Sandbox."
-                }
-            }
-            is JarvisAction.TapNode -> {
-                if (a11y != null && action.bounds != null && action.bounds.isValid) {
-                    a11y.performTap(action.bounds.centerX.toFloat(), action.bounds.centerY.toFloat())
-                    "Tapped ${action.label}."
-                } else {
-                    "Action planned: ${action.summary}."
-                }
-            }
-            is JarvisAction.TapCoord -> {
-                if (a11y != null) {
-                    val dm = context.resources.displayMetrics
-                    val x = (action.xNorm / 1000f) * dm.widthPixels
-                    val y = (action.yNorm / 1000f) * dm.heightPixels
-                    a11y.performTap(x, y)
-                    "Tapped ${action.reason}."
-                } else {
-                    "Action planned: ${action.summary}."
-                }
-            }
-            is JarvisAction.InspectCrop -> "Vision crop requested."
-            is JarvisAction.Speak -> action.message
-        }
+        val hooks = PlatformDispatchHooks(
+            a11yConnected = a11y != null,
+            performGlobalNav = { nav -> a11y?.performGlobalNav(nav) == true },
+            performScroll = { dir -> a11y?.performScroll(dir) == true },
+            performTap = { x, y -> a11y?.performTap(x, y) == true },
+            setTextByLabel = { label, text -> a11y?.setTextByNodeLabel(label, text) == true },
+            displaySizePx = {
+                val dm = context.resources.displayMetrics
+                dm.widthPixels to dm.heightPixels
+            },
+            launchDialer = { phoneNumber ->
+                runCatching {
+                    val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phoneNumber")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(dialIntent)
+                }.onFailure { e -> Log.w(TAG, "Failed to launch Emergency SOS dialer", e) }
+            },
+            launchIntent = { openAction -> launchIntentSafely(openAction) },
+            setTorchMode = { wantOn -> toggleTorch(wantOn) },
+            adjustVolume = { cmd -> adjustAudioVolume(cmd) },
+            readBatteryPercent = { readBatteryPct() }
+        )
+
+        return dispatchAction(
+            action = action,
+            hooks = hooks,
+            allowSandboxDraftFallback = isSandboxContext,
+            onSandboxDraft = { text -> onSandboxUpdate { it.copy(noteText = text) } }
+        )
     }
 
     fun resolveAppLabel(action: JarvisAction, targetTag: String?): String {
@@ -147,48 +156,46 @@ class JarvisPlatformExecutor(private val context: Context) {
 
     fun registerNetworkCallback(callback: ConnectivityManager.NetworkCallback) {
         runCatching { connectivityManager?.registerDefaultNetworkCallback(callback) }
+            .onFailure { e -> Log.w(TAG, "Network callback registration failed", e) }
     }
 
     fun unregisterNetworkCallback(callback: ConnectivityManager.NetworkCallback) {
         runCatching { connectivityManager?.unregisterNetworkCallback(callback) }
+            .onFailure { e -> Log.w(TAG, "Network callback unregister skipped", e) }
     }
 
-    private fun handleHardwareCommand(cmd: HardwareCmd): String = when (cmd) {
-        HardwareCmd.TORCH_ON, HardwareCmd.TORCH_OFF -> {
-            val wantOn = cmd == HardwareCmd.TORCH_ON
-            val cameraManager = context.getSystemService(CameraManager::class.java)
-            val id = runCatching { cameraManager?.cameraIdList?.firstOrNull() }.getOrNull()
-            if (id != null) {
-                runCatching { cameraManager.setTorchMode(id, wantOn) }
-            }
-            if (wantOn) "Flashlight turned on." else "Flashlight turned off."
+    private fun toggleTorch(wantOn: Boolean): Result<Unit> = runCatching {
+        val cameraManager = context.getSystemService(CameraManager::class.java)
+            ?: error("Camera service unavailable")
+        val id = cameraManager.cameraIdList.firstOrNull()
+            ?: error("No camera flash available on this device")
+        cameraManager.setTorchMode(id, wantOn)
+    }.onFailure { e -> Log.w(TAG, "Flashlight toggle failed (wantOn=$wantOn)", e) }
+
+    private fun adjustAudioVolume(cmd: HardwareCmd): Result<Unit> = runCatching {
+        val audioManager = context.getSystemService(AudioManager::class.java)
+            ?: error("Audio service unavailable")
+        when (cmd) {
+            HardwareCmd.VOLUME_UP ->
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+            HardwareCmd.VOLUME_DOWN ->
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+            HardwareCmd.VOLUME_MUTE ->
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+            else -> error("Unsupported volume command: $cmd")
         }
-        HardwareCmd.VOLUME_UP -> {
-            context.getSystemService(AudioManager::class.java)
-                ?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
-            "Volume raised."
-        }
-        HardwareCmd.VOLUME_DOWN -> {
-            context.getSystemService(AudioManager::class.java)
-                ?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
-            "Volume lowered."
-        }
-        HardwareCmd.VOLUME_MUTE -> {
-            context.getSystemService(AudioManager::class.java)
-                ?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
-            "Audio muted."
-        }
-        HardwareCmd.BATTERY_STATUS -> {
-            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-            val pct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
-            if (pct >= 0) "Battery is at $pct percent." else "Battery level unavailable."
-        }
-        HardwareCmd.SPEAKER_ANSWER -> "Speakerphone answer ready for incoming calls."
+    }.onFailure { e -> Log.w(TAG, "Volume command failed ($cmd)", e) }
+
+    private fun readBatteryPct(): Int? {
+        val intent = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.onFailure { e -> Log.w(TAG, "Battery readout failed", e) }.getOrNull() ?: return null
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        return if (level >= 0 && scale > 0) (level * 100) / scale else null
     }
 
-    private fun launchIntentSafely(action: JarvisAction.OpenIntent): String {
+    private fun launchIntentSafely(action: JarvisAction.OpenIntent): Result<Unit> = runCatching {
         val intent = when {
             action.uri.startsWith("android.settings.") ||
                 action.uri.startsWith("android.intent.") ||
@@ -199,11 +206,164 @@ class JarvisPlatformExecutor(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             action.packageName?.let { setPackage(it) }
         }
-        return runCatching {
-            context.startActivity(intent)
-            "Opened ${action.label}."
-        }.getOrElse {
-            "Prepared ${action.label} (${action.uri})."
+        context.startActivity(intent)
+    }.onFailure { e -> Log.w(TAG, "Failed to launch intent for ${action.label}", e) }
+
+    companion object {
+        internal fun dispatchAction(
+            action: JarvisAction,
+            hooks: PlatformDispatchHooks,
+            allowSandboxDraftFallback: Boolean = false,
+            onSandboxDraft: (String) -> Unit = {}
+        ): ExecutionOutcome = when (action) {
+            is JarvisAction.HardwareControl -> handleHardware(action.command, hooks)
+            is JarvisAction.Navigate -> {
+                if (!hooks.a11yConnected) {
+                    ExecutionOutcome.Failed(
+                        "Enable Accessibility in Caregiver Setup for ${action.summary}.",
+                        needsSetup = true
+                    )
+                } else {
+                    val navId = when (action.target) {
+                        NavAction.BACK -> AccessibilityService.GLOBAL_ACTION_BACK
+                        NavAction.HOME -> AccessibilityService.GLOBAL_ACTION_HOME
+                        NavAction.RECENTS -> AccessibilityService.GLOBAL_ACTION_RECENTS
+                        NavAction.NOTIFICATIONS -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
+                    }
+                    if (hooks.performGlobalNav(navId)) {
+                        ExecutionOutcome.Succeeded("Done: ${action.summary}.")
+                    } else {
+                        ExecutionOutcome.Failed("Could not complete ${action.summary}.")
+                    }
+                }
+            }
+            is JarvisAction.Scroll -> {
+                if (!hooks.a11yConnected) {
+                    ExecutionOutcome.Failed(
+                        "Enable Accessibility in Caregiver Setup to scroll across apps.",
+                        needsSetup = true
+                    )
+                } else if (hooks.performScroll(action.direction)) {
+                    ExecutionOutcome.Succeeded("Scrolled ${action.direction.name.lowercase()}.")
+                } else {
+                    ExecutionOutcome.Failed("Could not scroll ${action.direction.name.lowercase()} on this screen.")
+                }
+            }
+            is JarvisAction.OpenIntent -> hooks.launchIntent(action).fold(
+                onSuccess = { ExecutionOutcome.Succeeded("Opened ${action.label}.") },
+                onFailure = { ExecutionOutcome.Failed("Could not open ${action.label}. Check that the app is installed.") }
+            )
+            is JarvisAction.EmergencySos -> {
+                val number = action.phoneNumber?.trim().orEmpty()
+                if (number.isEmpty()) {
+                    ExecutionOutcome.Failed(
+                        "No emergency phone number configured for ${action.caregiverLabel}. Add a contact alias first.",
+                        needsSetup = true
+                    )
+                } else {
+                    hooks.launchDialer(number).fold(
+                        onSuccess = { ExecutionOutcome.Succeeded("Opened dialer for ${action.caregiverLabel}.") },
+                        onFailure = { ExecutionOutcome.Failed("Could not open dialer for ${action.caregiverLabel}.") }
+                    )
+                }
+            }
+            is JarvisAction.TypeText -> {
+                if (hooks.a11yConnected) {
+                    if (hooks.setTextByLabel(action.targetLabel, action.text)) {
+                        ExecutionOutcome.Succeeded("Typed into ${action.targetLabel}.")
+                    } else {
+                        ExecutionOutcome.Failed("Could not find editable field '${action.targetLabel}'.")
+                    }
+                } else if (allowSandboxDraftFallback) {
+                    onSandboxDraft(action.text)
+                    ExecutionOutcome.Succeeded("Drafted note locally in Practice Sandbox.")
+                } else {
+                    ExecutionOutcome.Failed(
+                        "Enable Accessibility in Caregiver Setup to type into ${action.targetLabel}.",
+                        needsSetup = true
+                    )
+                }
+            }
+            is JarvisAction.TapNode -> {
+                val bounds = action.bounds
+                when {
+                    !hooks.a11yConnected -> ExecutionOutcome.Failed(
+                        "Enable Accessibility in Caregiver Setup to tap ${action.label}.",
+                        needsSetup = true
+                    )
+                    bounds == null || !bounds.isValid -> ExecutionOutcome.Failed(
+                        "Cannot tap ${action.label}: missing valid screen bounds."
+                    )
+                    hooks.performTap(bounds.centerX.toFloat(), bounds.centerY.toFloat()) ->
+                        ExecutionOutcome.Succeeded("Tapped ${action.label}.")
+                    else -> ExecutionOutcome.Failed("Tap gesture failed on ${action.label}.")
+                }
+            }
+            is JarvisAction.TapCoord -> {
+                if (!hooks.a11yConnected) {
+                    ExecutionOutcome.Failed(
+                        "Enable Accessibility in Caregiver Setup to tap this screen.",
+                        needsSetup = true
+                    )
+                } else {
+                    val (widthPx, heightPx) = hooks.displaySizePx()
+                    if (widthPx <= 0 || heightPx <= 0) {
+                        ExecutionOutcome.Failed("Display dimensions unavailable for tap.")
+                    } else {
+                        val x = (action.xNorm / 1000f) * widthPx
+                        val y = (action.yNorm / 1000f) * heightPx
+                        if (hooks.performTap(x, y)) {
+                            ExecutionOutcome.Succeeded("Tapped ${action.reason}.")
+                        } else {
+                            ExecutionOutcome.Failed("Tap gesture failed on ${action.reason}.")
+                        }
+                    }
+                }
+            }
+            is JarvisAction.InspectCrop ->
+                ExecutionOutcome.Failed("Vision crop inspection is not available in this build yet.")
+            is JarvisAction.Speak -> ExecutionOutcome.Succeeded(action.message)
+        }
+
+        private fun handleHardware(cmd: HardwareCmd, hooks: PlatformDispatchHooks): ExecutionOutcome = when (cmd) {
+            HardwareCmd.TORCH_ON, HardwareCmd.TORCH_OFF -> {
+                val wantOn = cmd == HardwareCmd.TORCH_ON
+                hooks.setTorchMode(wantOn).fold(
+                    onSuccess = {
+                        ExecutionOutcome.Succeeded(if (wantOn) "Flashlight turned on." else "Flashlight turned off.")
+                    },
+                    onFailure = {
+                        ExecutionOutcome.Failed(
+                            if (wantOn) "Could not turn on flashlight on this device."
+                            else "Could not turn off flashlight on this device."
+                        )
+                    }
+                )
+            }
+            HardwareCmd.VOLUME_UP -> hooks.adjustVolume(cmd).fold(
+                onSuccess = { ExecutionOutcome.Succeeded("Volume raised.") },
+                onFailure = { ExecutionOutcome.Failed("Could not raise volume.") }
+            )
+            HardwareCmd.VOLUME_DOWN -> hooks.adjustVolume(cmd).fold(
+                onSuccess = { ExecutionOutcome.Succeeded("Volume lowered.") },
+                onFailure = { ExecutionOutcome.Failed("Could not lower volume.") }
+            )
+            HardwareCmd.VOLUME_MUTE -> hooks.adjustVolume(cmd).fold(
+                onSuccess = { ExecutionOutcome.Succeeded("Audio muted.") },
+                onFailure = { ExecutionOutcome.Failed("Could not mute audio.") }
+            )
+            HardwareCmd.BATTERY_STATUS -> {
+                val pct = hooks.readBatteryPercent()
+                if (pct != null) {
+                    ExecutionOutcome.Succeeded("Battery is at $pct percent.")
+                } else {
+                    ExecutionOutcome.Failed("Battery level unavailable.")
+                }
+            }
+            HardwareCmd.SPEAKER_ANSWER -> ExecutionOutcome.Failed(
+                "Automatic speakerphone call answering is unavailable here. Answer incoming calls manually.",
+                needsSetup = true
+            )
         }
     }
 }

@@ -14,6 +14,7 @@ import com.example.core.state.JarvisState
 import com.example.core.state.JarvisStateMachine
 import com.example.core.verifier.UiDiffCircuitBreaker
 import com.example.data.JarvisSettings
+import com.example.perception.ExecutionOutcome
 import com.example.perception.PrunedUiTree
 import com.example.perception.UiNodeSnapshot
 import kotlinx.coroutines.test.runTest
@@ -68,7 +69,7 @@ class CloudTaskRunnerTest {
         settings: () -> JarvisSettings = { JarvisSettings(tokensUsedToday = 0, dailyTokenCap = 50_000) },
         snapshotProvider: () -> UiNodeSnapshot,
         onNonInstant: (JarvisAction, RiskTier, String) -> Unit = { _, _, _ -> },
-        onInstant: (JarvisAction, Int, Boolean) -> String = { _, _, _ -> "ok" },
+        onInstant: (JarvisAction, Int, Boolean) -> ExecutionOutcome = { _, _, _ -> ExecutionOutcome.Succeeded("ok") },
         onTokenUsage: (Int) -> Unit = {}
     ): CloudLoopCallbacks = CloudLoopCallbacks(
         packageName = "com.example.shop",
@@ -115,7 +116,7 @@ class CloudTaskRunnerTest {
             },
             onInstant = { _, _, _ ->
                 instantExecutions += 1
-                "bypassed"
+                ExecutionOutcome.Succeeded("bypassed")
             }
         )
 
@@ -154,7 +155,7 @@ class CloudTaskRunnerTest {
             onNonInstant = { _, tier, _ -> gatedTier = tier },
             onInstant = { _, _, _ ->
                 instantExecutions += 1
-                "bypassed"
+                ExecutionOutcome.Succeeded("bypassed")
             }
         )
 
@@ -186,7 +187,7 @@ class CloudTaskRunnerTest {
             snapshotProvider = { snapshotWithButtons("frozen_screen", primaryLabel = "Next") },
             onInstant = { _, _, _ ->
                 instantExecutions += 1
-                "tapped next"
+                ExecutionOutcome.Succeeded("tapped next")
             }
         )
 
@@ -221,7 +222,7 @@ class CloudTaskRunnerTest {
             snapshotProvider = { snapshotWithButtons("v1", primaryLabel = "Next") },
             onInstant = { _, _, _ ->
                 instantExecutions += 1
-                "should not execute"
+                ExecutionOutcome.Succeeded("should not execute")
             }
         )
 
@@ -284,7 +285,7 @@ class CloudTaskRunnerTest {
             snapshotProvider = { snapshotWithButtons("v${++snapshotVersion}", primaryLabel = "Next") },
             onInstant = { _, step, finish ->
                 executedSteps.add(step to finish)
-                "completed step $step"
+                ExecutionOutcome.Succeeded("completed step $step")
             }
         )
 
@@ -339,5 +340,42 @@ class CloudTaskRunnerTest {
         assertEquals(0, fakeLlm.callCount)
         val state = sm.state.value
         assertTrue(state is JarvisState.Halted && state.reason == HaltReason.FlagSecureBlocked)
+    }
+
+    @Test
+    fun instantStepFailureStopsCloudLoopImmediately() = runTest {
+        val sm = JarvisStateMachine()
+        val cb = UiDiffCircuitBreaker()
+        var version = 0
+        val fakeLlm = FakeLlmProvider { _, tree, _ ->
+            LlmResult.Success(
+                LlmPlanResponse(
+                    action = JarvisAction.TapNode(nodeId = 1, label = "Next", epoch = tree.epoch),
+                    reasoningBrief = "Tap next",
+                    estimatedTokens = 40,
+                    modelUsed = "fake-test"
+                )
+            )
+        }
+        val runner = CloudTaskRunner(fakeLlm, sm, cb, SessionScratchpad())
+        var executed = 0
+
+        val callbacks = buildCallbacks(
+            snapshotProvider = { snapshotWithButtons("v${++version}", primaryLabel = "Next") },
+            onInstant = { _, _, _ ->
+                executed += 1
+                val outcome = ExecutionOutcome.Failed("Tap gesture failed on Next.")
+                sm.halt(HaltReason.Error(outcome.userMessage))
+                outcome
+            }
+        )
+
+        val initialEpoch = cb.advanceEpoch()
+        runner.run("Advance", isSandboxContext = false, startMs = 0L, initialEpoch = initialEpoch, callbacks = callbacks)
+
+        assertEquals(1, fakeLlm.callCount)
+        assertEquals(1, executed)
+        val state = sm.state.value
+        assertTrue(state is JarvisState.Halted && state.reason is HaltReason.Error)
     }
 }

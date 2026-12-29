@@ -13,6 +13,7 @@ import com.example.core.verifier.UiDiffCircuitBreaker
 import com.example.core.verifier.VerificationOutcome
 import com.example.data.JarvisSettings
 import com.example.perception.AccessibilityTreePruner
+import com.example.perception.ExecutionOutcome
 import com.example.perception.JarvisAccessibilityService
 import com.example.perception.UiNodeSnapshot
 import com.example.perception.WindowProtectionSignal
@@ -52,7 +53,7 @@ data class CloudLoopCallbacks(
         totalSteps: Int,
         targetBounds: NormalizedBounds?,
         finishGoal: Boolean
-    ) -> String
+    ) -> ExecutionOutcome
 )
 
 /**
@@ -215,7 +216,7 @@ class CloudTaskRunner(
 
                         val finish = (grounded.action is JarvisAction.Speak && grounded.action.endSession) ||
                             step == MAX_CLOUD_STEPS
-                        val message = callbacks.onExecuteInstantStep(
+                        val outcome = callbacks.onExecuteInstantStep(
                             goal,
                             grounded.action,
                             verdict.tier,
@@ -227,8 +228,9 @@ class CloudTaskRunner(
                             grounded.targetBounds,
                             finish
                         )
+                        if (outcome is ExecutionOutcome.Failed) return
                         if (finish) return
-                        scratchpad.put("step_$step", message)
+                        scratchpad.put("step_$step", (outcome as ExecutionOutcome.Succeeded).message)
                         delay(STEP_SETTLE_MS)
                     }
                 }
