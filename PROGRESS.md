@@ -1,0 +1,12 @@
+# AI Jarvis Harness — Progress Tracker
+
+- [x] Stage 0: Project identity, Calm Precision theme, custom adaptive icon, bundled fonts
+- [x] Stage 1: Single-owner `JarvisStateMachine`, strict `JarvisAction` boundary parser, `ActionSafetyGate` (Tier 1/2/3 + `FLAG_SECURE` + banking blocklist), `UiDiffCircuitBreaker`, `AccessibilityTreePruner`
+- [x] Stage 1: Offline `LocalIntentRouter` (kill-switch, SOS, hardware controls, fuzzy contacts, macros)
+- [x] Stage 1: Firebase AI Logic (`GeminiAiLogicProvider` with `ThinkingLevel.LOW` + `gemini-3.5-flash-lite` failover + App Check)
+- [x] Stage 1: Local-only Room DB (Audit Log, Macros, Contact Aliases, Icon Label Cache, Blocked Apps)
+- [x] Stage 1: Calm Precision UI (Zero-Touch Home, Dynamic-Island Top Pill HUD, Practice Sandbox, 4-Step Caregiver Wizard, Activity Log, Settings)
+- [x] Stage 1: Unit tests (`ActionSafetyGateTest`, `AccessibilityTreePrunerTest`, `UiDiffCircuitBreakerTest`, `LocalIntentRouterTest`)
+- [ ] Stage 2: Physical device ADB validation via `scripts/verify-jarvis.sh`
+- [ ] Stage 2: On-device ONNX wake word & `<200ms` hardware-AEC stop spotter
+- [ ] Stage 3: On-demand `MediaProjection` vision fallback + 10-app release APK benchmark suite

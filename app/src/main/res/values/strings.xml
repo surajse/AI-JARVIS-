@@ -1,3 +1,66 @@
 <resources>
     <string name="app_name">Jarvis</string>
+    <string name="accessibility_service_description">Hands-free voice control harness that reads on-screen labels locally and dispatches user-approved taps and scrolls with deterministic two-tier safety gates.</string>
+    <string name="overlay_notification_channel">Jarvis Overlay HUD</string>
+    <string name="overlay_notification_title">Jarvis HUD active</string>
+    <string name="overlay_notification_body">Top pill is ready. Say Stop or tap STOP at any time.</string>
+
+    <string name="nav_home">Home</string>
+    <string name="nav_activity">Activity</string>
+    <string name="nav_settings">Settings</string>
+
+    <string name="status_idle_ready">Ready · Say "Hey Jarvis"</string>
+    <string name="status_offline_ready">Offline · Local Commands Ready</string>
+    <string name="status_call_muted">Muted · Active Phone Call</string>
+    <string name="status_listening">Listening…</string>
+    <string name="status_observing">Observing screen…</string>
+    <string name="status_executing">Executing step…</string>
+    <string name="status_awaiting_confirm">Confirm action</string>
+    <string name="status_halted">Halted</string>
+
+    <string name="action_stop">STOP</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_confirm_now">Confirm</string>
+    <string name="action_dismiss">Dismiss</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_send_command">Run</string>
+    <string name="action_start_listening">Speak</string>
+    <string name="action_open_sandbox">Practice Sandbox</string>
+    <string name="action_open_wizard">Caregiver Setup</string>
+    <string name="action_save_macro">Save as Macro</string>
+
+    <string name="home_input_placeholder">Speak or type a command…</string>
+    <string name="home_try_saying">Try saying</string>
+    <string name="home_sandbox_subtitle">Test taps, 3s countdown &amp; Stop safely</string>
+    <string name="home_wizard_subtitle">4-step permission checklist</string>
+
+    <string name="sandbox_title">Practice Sandbox</string>
+    <string name="sandbox_subtitle">Safe local arena to verify Jarvis speed, 3-second safety brakes, FLAG_SECURE halt, and instant Stop with zero real-world risk.</string>
+    <string name="sandbox_safe_button">Safe Counter +1</string>
+    <string name="sandbox_tier2_button">Send Test Message to Mom</string>
+    <string name="sandbox_tier3_button">Delete All Practice Items</string>
+    <string name="sandbox_secure_label">Simulate FLAG_SECURE Screen</string>
+    <string name="sandbox_note_placeholder">Type or let Jarvis draft a note…</string>
+
+    <string name="wizard_title">Caregiver Setup</string>
+    <string name="wizard_subtitle">One-time 2-minute checklist. Each step turns green automatically when enabled.</string>
+    <string name="wizard_step1_title">Allow Restricted Settings</string>
+    <string name="wizard_step1_desc">In App Info, tap the 3-dot menu and choose "Allow restricted settings" for sideloaded APKs.</string>
+    <string name="wizard_step2_title">Enable Accessibility Control</string>
+    <string name="wizard_step2_desc">Allows Jarvis to read screen button labels locally and execute your approved taps and scrolls.</string>
+    <string name="wizard_step3_title">Floating HUD &amp; Microphone</string>
+    <string name="wizard_step3_desc">Shows the slim non-blocking top pill, target focus ring, and hears your voice commands.</string>
+    <string name="wizard_step4_title">Battery Keep-Alive &amp; Safety</string>
+    <string name="wizard_step4_desc">Prevents OEM battery killers from stopping Jarvis in the background. Gemini AI runs via App Check with no API key.</string>
+
+    <string name="activity_title">Activity Log</string>
+    <string name="activity_tab_log">Timeline</string>
+    <string name="activity_tab_macros">Macros</string>
+    <string name="activity_tab_aliases">Aliases</string>
+    <string name="activity_empty_title">No actions recorded yet</string>
+    <string name="activity_empty_body">Run a voice command or try the Practice Sandbox to see verified safety logs here.</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="settings_disclaimer">AI Jarvis Harness is an assistive automation tool, not a certified medical device. Always keep a backup emergency contact method available.</string>
+    <string name="settings_privacy_note">All audit logs, contact aliases, and learned icon labels stay strictly on this device. Zero screenshots or audio clips are stored in the cloud.</string>
 </resources>

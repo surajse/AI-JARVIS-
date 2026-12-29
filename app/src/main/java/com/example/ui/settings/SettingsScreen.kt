@@ -1,0 +1,264 @@
+package com.example.ui.settings
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.data.BlockedAppEntity
+import com.example.data.JarvisSettings
+import com.example.data.SpeedPreset
+import com.example.ui.theme.JarvisThemeExtras
+
+@Composable
+fun SettingsScreen(
+    settings: JarvisSettings,
+    blockedApps: List<BlockedAppEntity>,
+    onUpdateSettings: ((JarvisSettings) -> JarvisSettings) -> Unit,
+    onSelectSpeed: (SpeedPreset) -> Unit,
+    onToggleBlockedApp: (BlockedAppEntity, Boolean) -> Unit,
+    onOpenWizard: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accents = JarvisThemeExtras.colors
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 600.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Settings",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+
+            // Appearance & Speed
+            SettingsSectionCard("Appearance & Pace") {
+                ToggleRow(
+                    title = "Obsidian Dark Theme",
+                    subtitle = "OLED battery-saving dark canvas. Off uses Warm Paper Light.",
+                    checked = settings.darkTheme,
+                    onCheckedChange = { checked -> onUpdateSettings { it.copy(darkTheme = checked) } },
+                    testTag = "settings_dark_theme_switch"
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Voice & Focus Ring Speed",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SpeedPreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = settings.speedPreset == preset,
+                                onClick = { onSelectSpeed(preset) },
+                                label = { Text(preset.label) },
+                                modifier = Modifier.testTag("settings_speed_${preset.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Safety & Audio Feedback
+            SettingsSectionCard("Safety & Feedback") {
+                ToggleRow(
+                    title = "Safe Mode (Block Payments)",
+                    subtitle = "Deterministically blocks UPI and financial taps inside Safety Gate.",
+                    checked = settings.safeModeEnabled,
+                    onCheckedChange = { checked -> onUpdateSettings { it.copy(safeModeEnabled = checked) } },
+                    testTag = "settings_safe_mode_switch"
+                )
+                ToggleRow(
+                    title = "90s Silence Auto-Sleep",
+                    subtitle = "Returns to offline ₹0 standby after 90 seconds of silence.",
+                    checked = settings.autoSleepEnabled,
+                    onCheckedChange = { checked -> onUpdateSettings { it.copy(autoSleepEnabled = checked) } },
+                    testTag = "settings_autosleep_switch"
+                )
+                ToggleRow(
+                    title = "Audio Earcons",
+                    subtitle = "Subtle 80ms wooden wake chime, tap tick, and descending halt tone.",
+                    checked = settings.earconsEnabled,
+                    onCheckedChange = { checked -> onUpdateSettings { it.copy(earconsEnabled = checked) } },
+                    testTag = "settings_earcons_switch"
+                )
+                ToggleRow(
+                    title = "Whisper Quiet Mode",
+                    subtitle = "Softens voice replies for shared bedrooms and night use.",
+                    checked = settings.whisperMode,
+                    onCheckedChange = { checked -> onUpdateSettings { it.copy(whisperMode = checked) } },
+                    testTag = "settings_whisper_switch"
+                )
+                ToggleRow(
+                    title = "Haptic Vibration",
+                    subtitle = "Default off to prevent rattling on bed or wheelchair mounts.",
+                    checked = settings.hapticsEnabled,
+                    onCheckedChange = { checked -> onUpdateSettings { it.copy(hapticsEnabled = checked) } },
+                    testTag = "settings_haptics_switch"
+                )
+            }
+
+            // Daily Token Cap
+            SettingsSectionCard("Daily AI Token Cap") {
+                val caps = listOf(20_000, 50_000, 100_000)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    caps.forEach { cap ->
+                        FilterChip(
+                            selected = settings.dailyTokenCap == cap,
+                            onClick = { onUpdateSettings { it.copy(dailyTokenCap = cap) } },
+                            label = { Text("${cap / 1000}k") },
+                            modifier = Modifier.testTag("settings_cap_${cap / 1000}k")
+                        )
+                    }
+                }
+                Text(
+                    text = "Used today: ${settings.tokensUsedToday} tokens. Local intents stay free forever.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // Protected Apps Exclusion List
+            SettingsSectionCard("Protected Apps (Never Tap)") {
+                blockedApps.forEach { app ->
+                    ToggleRow(
+                        title = app.displayName,
+                        subtitle = app.packageName,
+                        checked = app.isBlocked,
+                        onCheckedChange = { blocked -> onToggleBlockedApp(app, blocked) },
+                        testTag = "settings_block_${app.displayName.lowercase().replace(" ", "_")}"
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = onOpenWizard,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_open_wizard_button")
+            ) {
+                Text("Open Caregiver 4-Step Setup")
+            }
+
+            // Privacy & Medical Disclaimer
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, accents.hairlineBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "PRIVACY & SAFETY BOUNDARY",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accents.done
+                    )
+                    Text(
+                        text = "All audit logs, contact aliases, and icon caches stay locally on this device. Zero screenshots or audio frames are persisted in the cloud.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "AI Jarvis Harness is an assistive automation tool, not a certified medical device. Always keep a backup emergency contact method available.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, JarvisThemeExtras.colors.hairlineBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            content()
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
+        )
+    }
+}

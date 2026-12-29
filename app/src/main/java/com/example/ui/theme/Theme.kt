@@ -1,52 +1,127 @@
 package com.example.ui.theme
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
+import android.app.Activity
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 
-private val DarkColorScheme =
-  darkColorScheme(primary = Purple80, secondary = PurpleGrey80, tertiary = Pink80)
+@Immutable
+data class JarvisSemanticColors(
+    val listening: Color,
+    val acting: Color,
+    val confirmStop: Color,
+    val done: Color,
+    val hairlineBorder: Color,
+    val surfaceElevated: Color
+)
 
-private val LightColorScheme =
-  lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40,
+private val DarkSemanticColors = JarvisSemanticColors(
+    listening = DarkCyanListening,
+    acting = DarkAmberActing,
+    confirmStop = DarkCoralConfirmStop,
+    done = DarkEmeraldDone,
+    hairlineBorder = DarkBorder,
+    surfaceElevated = DarkSurfaceElevated
+)
 
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
+private val LightSemanticColors = JarvisSemanticColors(
+    listening = LightCyanListening,
+    acting = LightAmberActing,
+    confirmStop = LightCoralConfirmStop,
+    done = LightEmeraldDone,
+    hairlineBorder = LightBorder,
+    surfaceElevated = LightSurfaceElevated
+)
+
+val LocalJarvisColors = staticCompositionLocalOf { DarkSemanticColors }
+
+private val JarvisDarkColorScheme = darkColorScheme(
+    primary = DarkCyanListening,
+    onPrimary = DarkCanvas,
+    secondary = DarkAmberActing,
+    onSecondary = DarkCanvas,
+    tertiary = DarkEmeraldDone,
+    onTertiary = DarkCanvas,
+    error = DarkCoralConfirmStop,
+    onError = Color.White,
+    background = DarkCanvas,
+    onBackground = DarkTextPrimary,
+    surface = DarkSurface,
+    onSurface = DarkTextPrimary,
+    surfaceVariant = DarkSurfaceElevated,
+    onSurfaceVariant = DarkTextSecondary,
+    outline = DarkBorder,
+    outlineVariant = DarkBorder
+)
+
+private val JarvisLightColorScheme = lightColorScheme(
+    primary = LightCyanListening,
     onPrimary = Color.White,
+    secondary = LightAmberActing,
     onSecondary = Color.White,
+    tertiary = LightEmeraldDone,
     onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
-  )
+    error = LightCoralConfirmStop,
+    onError = Color.White,
+    background = LightCanvas,
+    onBackground = LightTextPrimary,
+    surface = LightSurface,
+    onSurface = LightTextPrimary,
+    surfaceVariant = LightSurfaceElevated,
+    onSurfaceVariant = LightTextSecondary,
+    outline = LightBorder,
+    outlineVariant = LightBorder
+)
+
+private val JarvisShapes = Shapes(
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp)
+)
 
 @Composable
-fun MyApplicationTheme(
-  darkTheme: Boolean = isSystemInDarkTheme(),
-  // Dynamic color is available on Android 12+
-  dynamicColor: Boolean = true,
-  content: @Composable () -> Unit,
+fun JarvisTheme(
+    darkTheme: Boolean = true,
+    content: @Composable () -> Unit
 ) {
-  val colorScheme =
-    when {
-      dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-        val context = LocalContext.current
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-      }
+    val colorScheme = if (darkTheme) JarvisDarkColorScheme else JarvisLightColorScheme
+    val semanticColors = if (darkTheme) DarkSemanticColors else LightSemanticColors
 
-      darkTheme -> DarkColorScheme
-      else -> LightColorScheme
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !darkTheme
+                isAppearanceLightNavigationBars = !darkTheme
+            }
+        }
     }
 
-  MaterialTheme(colorScheme = colorScheme, typography = Typography, content = content)
+    CompositionLocalProvider(LocalJarvisColors provides semanticColors) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = JarvisTypography,
+            shapes = JarvisShapes,
+            content = content
+        )
+    }
+}
+
+object JarvisThemeExtras {
+    val colors: JarvisSemanticColors
+        @Composable
+        get() = LocalJarvisColors.current
 }
