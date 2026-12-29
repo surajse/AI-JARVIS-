@@ -1,6 +1,10 @@
 package com.example.core.model
 
-import org.json.JSONObject
+import com.squareup.moshi.JsonClass
+import com.squareup.moshi.JsonDataException
+import com.squareup.moshi.JsonEncodingException
+import com.squareup.moshi.Moshi
+import java.io.IOException
 
 enum class RiskTier {
     TIER_1_INSTANT,
@@ -152,102 +156,224 @@ sealed interface ActionParseResult {
     data class Invalid(val reason: String) : ActionParseResult
 }
 
+@JsonClass(generateAdapter = true)
+internal data class RawActionEnvelope(
+    val type: String? = null,
+    val nodeId: Int? = null,
+    val label: String? = null,
+    val xNorm: Int? = null,
+    val yNorm: Int? = null,
+    val reason: String? = null,
+    val text: String? = null,
+    val direction: String? = null,
+    val target: String? = null,
+    val uri: String? = null,
+    val packageName: String? = null,
+    val message: String? = null,
+    val endSession: Boolean? = null
+)
+
 object ActionBoundaryParser {
+    private val moshi: Moshi = Moshi.Builder().build()
+    private val envelopeAdapter = moshi.adapter(RawActionEnvelope::class.java)
+
     fun parseJson(rawJson: String, currentEpoch: Long): ActionParseResult {
-        return try {
-            val obj = JSONObject(rawJson)
-            val type = obj.optString("type").trim().lowercase()
-            when (type) {
-                "tap_node" -> {
-                    val nodeId = obj.optInt("nodeId", -1)
-                    val label = obj.optString("label").trim()
-                    if (nodeId < 0 || label.isEmpty()) {
-                        ActionParseResult.Invalid("tap_node requires nodeId >= 0 and non-empty label")
-                    } else {
-                        ActionParseResult.Valid(
-                            JarvisAction.TapNode(nodeId = nodeId, label = label, epoch = currentEpoch)
-                        )
-                    }
+        val env = try {
+            envelopeAdapter.fromJson(rawJson)
+        } catch (e: JsonDataException) {
+            return ActionParseResult.Invalid("Invalid action JSON schema: ${e.message ?: "schema error"}")
+        } catch (e: JsonEncodingException) {
+            return ActionParseResult.Invalid("Malformed action JSON: ${e.message ?: "encoding error"}")
+        } catch (e: IOException) {
+            return ActionParseResult.Invalid("Malformed action JSON: ${e.message ?: "io error"}")
+        } ?: return ActionParseResult.Invalid("Empty action JSON payload")
+
+        val type = env.type?.trim()?.lowercase().orEmpty()
+        return when (type) {
+            "tap_node" -> {
+                val nodeId = env.nodeId ?: -1
+                val label = env.label?.trim().orEmpty()
+                if (nodeId < 0 || label.isEmpty()) {
+                    ActionParseResult.Invalid("tap_node requires nodeId >= 0 and non-empty label")
+                } else {
+                    ActionParseResult.Valid(
+                        JarvisAction.TapNode(nodeId = nodeId, label = label, epoch = currentEpoch)
+                    )
                 }
-                "tap_coord" -> {
-                    val x = obj.optInt("xNorm", -1)
-                    val y = obj.optInt("yNorm", -1)
-                    val reason = obj.optString("reason").trim().ifEmpty { "screen target" }
-                    if (x !in 0..1000 || y !in 0..1000) {
-                        ActionParseResult.Invalid("tap_coord coordinates must be within 0..1000")
-                    } else {
-                        ActionParseResult.Valid(
-                            JarvisAction.TapCoord(xNorm = x, yNorm = y, reason = reason, epoch = currentEpoch)
-                        )
-                    }
-                }
-                "type_text" -> {
-                    val nodeId = obj.optInt("nodeId", -1)
-                    val text = obj.optString("text")
-                    val target = obj.optString("label").trim().ifEmpty { "text field" }
-                    if (nodeId < 0 || text.isBlank()) {
-                        ActionParseResult.Invalid("type_text requires nodeId >= 0 and non-blank text")
-                    } else {
-                        ActionParseResult.Valid(
-                            JarvisAction.TypeText(
-                                nodeId = nodeId,
-                                targetLabel = target,
-                                text = text,
-                                epoch = currentEpoch
-                            )
-                        )
-                    }
-                }
-                "scroll" -> {
-                    val dir = when (obj.optString("direction").trim().lowercase()) {
-                        "up" -> ScrollDir.UP
-                        "left" -> ScrollDir.LEFT
-                        "right" -> ScrollDir.RIGHT
-                        else -> ScrollDir.DOWN
-                    }
-                    ActionParseResult.Valid(JarvisAction.Scroll(direction = dir, epoch = currentEpoch))
-                }
-                "navigate" -> {
-                    val nav = when (obj.optString("target").trim().lowercase()) {
-                        "home" -> NavAction.HOME
-                        "recents" -> NavAction.RECENTS
-                        "notifications" -> NavAction.NOTIFICATIONS
-                        else -> NavAction.BACK
-                    }
-                    ActionParseResult.Valid(JarvisAction.Navigate(target = nav))
-                }
-                "open_intent" -> {
-                    val uri = obj.optString("uri").trim()
-                    val label = obj.optString("label").trim().ifEmpty { uri }
-                    if (uri.isEmpty()) {
-                        ActionParseResult.Invalid("open_intent requires non-empty uri")
-                    } else {
-                        ActionParseResult.Valid(
-                            JarvisAction.OpenIntent(
-                                uri = uri,
-                                label = label,
-                                packageName = obj.optString("packageName").trim().ifEmpty { null }
-                            )
-                        )
-                    }
-                }
-                "speak" -> {
-                    val message = obj.optString("message").trim()
-                    if (message.isEmpty()) {
-                        ActionParseResult.Invalid("speak requires non-empty message")
-                    } else {
-                        ActionParseResult.Valid(
-                            JarvisAction.Speak(
-                                message = message,
-                                endSession = obj.optBoolean("endSession", true)
-                            )
-                        )
-                    }
-                }
-                else -> ActionParseResult.Invalid("Unsupported action type: '$type'")
             }
-        } catch (e: Exception) {
-            ActionParseResult.Invalid("Malformed action JSON: ${e.message ?: "parse error"}")
+            "tap_coord" -> {
+                val x = env.xNorm ?: -1
+                val y = env.yNorm ?: -1
+                val reason = env.reason?.trim().orEmpty().ifEmpty { "screen target" }
+                if (x !in 0..1000 || y !in 0..1000) {
+                    ActionParseResult.Invalid("tap_coord coordinates must be within 0..1000")
+                } else {
+                    ActionParseResult.Valid(
+                        JarvisAction.TapCoord(xNorm = x, yNorm = y, reason = reason, epoch = currentEpoch)
+                    )
+                }
+            }
+            "type_text" -> {
+                val nodeId = env.nodeId ?: -1
+                val text = env.text.orEmpty()
+                val target = env.label?.trim().orEmpty().ifEmpty { "text field" }
+                if (nodeId < 0 || text.isBlank()) {
+                    ActionParseResult.Invalid("type_text requires nodeId >= 0 and non-blank text")
+                } else {
+                    ActionParseResult.Valid(
+                        JarvisAction.TypeText(
+                            nodeId = nodeId,
+                            targetLabel = target,
+                            text = text,
+                            epoch = currentEpoch
+                        )
+                    )
+                }
+            }
+            "scroll" -> {
+                val dir = when (env.direction?.trim()?.lowercase()) {
+                    "up" -> ScrollDir.UP
+                    "left" -> ScrollDir.LEFT
+                    "right" -> ScrollDir.RIGHT
+                    else -> ScrollDir.DOWN
+                }
+                ActionParseResult.Valid(JarvisAction.Scroll(direction = dir, epoch = currentEpoch))
+            }
+            "navigate" -> {
+                val nav = when (env.target?.trim()?.lowercase()) {
+                    "home" -> NavAction.HOME
+                    "recents" -> NavAction.RECENTS
+                    "notifications" -> NavAction.NOTIFICATIONS
+                    else -> NavAction.BACK
+                }
+                ActionParseResult.Valid(JarvisAction.Navigate(target = nav))
+            }
+            "open_intent" -> {
+                val uri = env.uri?.trim().orEmpty()
+                val label = env.label?.trim().orEmpty().ifEmpty { uri }
+                if (uri.isEmpty()) {
+                    ActionParseResult.Invalid("open_intent requires non-empty uri")
+                } else {
+                    ActionParseResult.Valid(
+                        JarvisAction.OpenIntent(
+                            uri = uri,
+                            label = label,
+                            packageName = env.packageName?.trim()?.ifEmpty { null }
+                        )
+                    )
+                }
+            }
+            "speak" -> {
+                val message = env.message?.trim().orEmpty()
+                if (message.isEmpty()) {
+                    ActionParseResult.Invalid("speak requires non-empty message")
+                } else {
+                    ActionParseResult.Valid(
+                        JarvisAction.Speak(
+                            message = message,
+                            endSession = env.endSession ?: true
+                        )
+                    )
+                }
+            }
+            else -> ActionParseResult.Invalid("Unsupported action type: '$type'")
         }
     }
+
+    fun groundToTree(
+        action: JarvisAction,
+        tree: com.example.perception.PrunedUiTree
+    ): GroundingResult {
+        return when (action) {
+            is JarvisAction.TapNode -> {
+                if (action.epoch != tree.epoch) {
+                    return GroundingResult.Rejected(
+                        reason = HaltReason.StaleScreenEpoch,
+                        detail = "TapNode epoch ${action.epoch} != tree epoch ${tree.epoch}"
+                    )
+                }
+                val node = tree.nodes.firstOrNull { it.nodeId == action.nodeId }
+                    ?: return GroundingResult.Rejected(
+                        reason = HaltReason.Error("Target button [${action.nodeId}] is no longer on screen."),
+                        detail = "nodeId=${action.nodeId} missing in epoch=${tree.epoch}"
+                    )
+                if (!node.bounds.isValid) {
+                    return GroundingResult.Rejected(
+                        reason = HaltReason.Error("Target button [${action.nodeId}] has invalid screen bounds."),
+                        detail = "nodeId=${action.nodeId} bounds=${node.bounds}"
+                    )
+                }
+                GroundingResult.Grounded(
+                    action = action.copy(bounds = node.bounds),
+                    targetBounds = node.bounds,
+                    nodeText = node.label
+                )
+            }
+
+            is JarvisAction.TypeText -> {
+                if (action.epoch != tree.epoch) {
+                    return GroundingResult.Rejected(
+                        reason = HaltReason.StaleScreenEpoch,
+                        detail = "TypeText epoch ${action.epoch} != tree epoch ${tree.epoch}"
+                    )
+                }
+                val node = tree.nodes.firstOrNull { it.nodeId == action.nodeId }
+                    ?: return GroundingResult.Rejected(
+                        reason = HaltReason.Error("Input field [${action.nodeId}] is no longer on screen."),
+                        detail = "nodeId=${action.nodeId} missing in epoch=${tree.epoch}"
+                    )
+                GroundingResult.Grounded(
+                    action = action.copy(targetLabel = node.label),
+                    targetBounds = node.bounds.takeIf { it.isValid },
+                    nodeText = node.label
+                )
+            }
+
+            is JarvisAction.TapCoord -> {
+                if (action.epoch != tree.epoch) {
+                    GroundingResult.Rejected(
+                        reason = HaltReason.StaleScreenEpoch,
+                        detail = "TapCoord epoch ${action.epoch} != tree epoch ${tree.epoch}"
+                    )
+                } else {
+                    GroundingResult.Grounded(action = action, targetBounds = null, nodeText = action.reason)
+                }
+            }
+
+            is JarvisAction.Scroll -> {
+                if (action.epoch != tree.epoch) {
+                    GroundingResult.Rejected(
+                        reason = HaltReason.StaleScreenEpoch,
+                        detail = "Scroll epoch ${action.epoch} != tree epoch ${tree.epoch}"
+                    )
+                } else {
+                    GroundingResult.Grounded(action = action, targetBounds = null, nodeText = "")
+                }
+            }
+
+            is JarvisAction.Navigate,
+            is JarvisAction.InspectCrop,
+            is JarvisAction.OpenIntent,
+            is JarvisAction.HardwareControl,
+            is JarvisAction.EmergencySos,
+            is JarvisAction.Speak -> GroundingResult.Grounded(
+                action = action,
+                targetBounds = null,
+                nodeText = ""
+            )
+        }
+    }
+}
+
+sealed interface GroundingResult {
+    data class Grounded(
+        val action: JarvisAction,
+        val targetBounds: NormalizedBounds?,
+        val nodeText: String
+    ) : GroundingResult
+
+    data class Rejected(
+        val reason: HaltReason,
+        val detail: String
+    ) : GroundingResult
 }

@@ -6,7 +6,8 @@
 - [x] Stage 1: Firebase AI Logic (`GeminiAiLogicProvider` with `ThinkingLevel.LOW` + `gemini-3.5-flash-lite` failover + App Check)
 - [x] Stage 1: Local-only Room DB (Audit Log, Macros, Contact Aliases, Icon Label Cache, Blocked Apps)
 - [x] Stage 1: Calm Precision UI (Zero-Touch Home, Dynamic-Island Top Pill HUD, Practice Sandbox, 4-Step Caregiver Wizard, Activity Log, Settings)
-- [x] Stage 1: Unit tests (`ActionSafetyGateTest`, `AccessibilityTreePrunerTest`, `UiDiffCircuitBreakerTest`, `LocalIntentRouterTest`)
+- [x] Stage 1: Grounded `ActionBoundaryParser` (strict Moshi `@JsonClass` + `groundToTree` bounds/epoch resolution) & bounded 6-step `JarvisViewModel` loop with real DOM label safety checks
+- [x] Stage 1: 29/29 unit & Robolectric tests passing (`ActionSafetyGateTest`, `ActionBoundaryParserTest`, `JarvisStateMachineTest`, `AccessibilityTreePrunerTest`, `UiDiffCircuitBreakerTest`, `LocalIntentRouterTest`)
 - [ ] Stage 2: Physical device ADB validation via `scripts/verify-jarvis.sh`
 - [ ] Stage 2: On-device ONNX wake word & `<200ms` hardware-AEC stop spotter
 - [ ] Stage 3: On-demand `MediaProjection` vision fallback + 10-app release APK benchmark suite

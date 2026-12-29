@@ -55,14 +55,14 @@ class LocalIntentRouterTest {
         assertTrue(
             callCustom is LocalRouteResult.Matched &&
                 callCustom.action is JarvisAction.OpenIntent &&
-                (callCustom.action as JarvisAction.OpenIntent).label == "Ananya"
+                callCustom.action.label == "Ananya"
         )
 
         val callTypo = LocalIntentRouter.route("Call pappa", 1L)
         assertTrue(
             callTypo is LocalRouteResult.Matched &&
                 callTypo.action is JarvisAction.OpenIntent &&
-                (callTypo.action as JarvisAction.OpenIntent).label == "Dad"
+                callTypo.action.label == "Dad"
         )
     }
 

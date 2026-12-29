@@ -19,10 +19,13 @@ import com.example.brain.GeminiAiLogicProvider
 import com.example.brain.LlmProvider
 import com.example.brain.LlmResult
 import com.example.brain.SessionScratchpad
+import com.example.core.model.ActionBoundaryParser
+import com.example.core.model.GroundingResult
 import com.example.core.model.HaltReason
 import com.example.core.model.HardwareCmd
 import com.example.core.model.JarvisAction
 import com.example.core.model.NavAction
+import com.example.core.model.NormalizedBounds
 import com.example.core.model.RiskTier
 import com.example.core.model.ScrollDir
 import com.example.core.safety.ActionSafetyGate
@@ -62,6 +65,8 @@ import kotlinx.coroutines.launch
 private const val TAG = "JarvisViewModel"
 private const val CONFIRM_COUNTDOWN_MS = 3_000L
 private const val AUTO_SLEEP_MS = 90_000L
+private const val MAX_CLOUD_STEPS = 6
+private const val STEP_SETTLE_MS = 350L
 
 data class SandboxUiState(
     val safeCounter: Int = 0,
@@ -273,7 +278,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 routeLayer = "Confirmed Gate",
                 startMs = SystemClock.elapsedRealtime(),
                 epoch = circuitBreaker.getEpoch(),
-                targetTag = null
+                targetTag = null,
+                targetBounds = (pending.action as? JarvisAction.TapNode)?.bounds
             )
         }
     }
@@ -341,99 +347,161 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         goal: String,
         isSandboxContext: Boolean,
         startMs: Long,
-        epoch: Long
+        initialEpoch: Long
     ) {
         if (!checkIsOnline()) {
             _isOnline.value = false
             stateMachine.halt(HaltReason.NetworkOffline(lastStep = 1), lastGoal = goal)
-            logResult(goal, "System", "Offline", RiskTier.TIER_1_INSTANT, "Layer 2 (Blocked Offline)", startMs, epoch)
-            return
-        }
-
-        val currentSettings = settings.value
-        if (currentSettings.tokensUsedToday >= currentSettings.dailyTokenCap) {
-            stateMachine.halt(HaltReason.DailyTokenCapReached(currentSettings.dailyTokenCap), lastGoal = goal)
-            logResult(goal, "System", "Cap Reached", RiskTier.TIER_1_INSTANT, "Budget Guard", startMs, epoch)
+            logResult(goal, "System", "Offline", RiskTier.TIER_1_INSTANT, "Layer 2 (Blocked Offline)", startMs, initialEpoch)
             return
         }
 
         cancelActiveJob()
+        circuitBreaker.resetLoopState()
         activeTaskJob = viewModelScope.launch {
             try {
-                stateMachine.beginObserving(goal = goal, step = 1, screenEpoch = epoch, totalStepsEstimate = 2)
-                val a11yService = JarvisAccessibilityService.instance
-                val tree = if (a11yService != null) {
-                    a11yService.capturePrunedTree()
-                } else {
-                    AccessibilityTreePruner.prune(
-                        packageName = context.packageName,
-                        root = sandboxSnapshot(),
-                        epoch = epoch
-                    )
-                }
-
-                when (circuitBreaker.recordSnapshotAndCheckLoop(tree.serializedText)) {
-                    VerificationOutcome.StalledLoopDetected -> {
-                        stateMachine.halt(HaltReason.CircuitBreakerLoop, lastGoal = goal)
+                for (step in 1..MAX_CLOUD_STEPS) {
+                    val currentSettings = settings.value
+                    if (currentSettings.tokensUsedToday >= currentSettings.dailyTokenCap) {
+                        stateMachine.halt(HaltReason.DailyTokenCapReached(currentSettings.dailyTokenCap), lastGoal = goal)
+                        logResult(goal, "System", "Cap Reached", RiskTier.TIER_1_INSTANT, "Budget Guard", startMs, initialEpoch)
                         return@launch
                     }
-                    else -> Unit
-                }
 
-                val isQuestion = goal.endsWith("?") ||
-                    goal.lowercase().startsWith("what") ||
-                    goal.lowercase().startsWith("explain") ||
-                    goal.lowercase().startsWith("read")
-
-                val result = if (isQuestion) {
-                    llmProvider.answerScreenQuestion(goal, tree)
-                } else {
-                    llmProvider.planNextAction(goal, tree, scratchpad.snapshot())
-                }
-
-                if (!circuitBreaker.isEpochFresh(epoch)) {
-                    stateMachine.halt(HaltReason.StaleScreenEpoch, lastGoal = goal)
-                    return@launch
-                }
-
-                when (result) {
-                    is LlmResult.Success -> {
-                        preferences.recordTokenUsage(result.response.estimatedTokens)
-                        val flagSecure = isSandboxContext && _sandboxState.value.simulateFlagSecure
-                        val verdict = ActionSafetyGate.classify(
-                            action = result.response.action,
-                            currentPackage = tree.packageName,
-                            isFlagSecure = flagSecure,
-                            safeModeEnabled = settings.value.safeModeEnabled,
-                            blockedPackages = activeBlockedPackageSet()
-                        )
-                        handleVerifiedAction(
-                            goal = goal,
-                            action = result.response.action,
-                            tier = verdict.tier,
-                            spokenPrompt = verdict.spokenPrompt,
-                            routeLayer = "Layer 2 (${result.response.modelUsed})",
-                            startMs = startMs,
-                            epoch = epoch,
-                            targetTag = null
+                    val a11yService = JarvisAccessibilityService.instance
+                    val tree = if (a11yService != null) {
+                        a11yService.capturePrunedTree()
+                    } else {
+                        val syntheticEpoch = if (step == 1) initialEpoch else circuitBreaker.advanceEpoch()
+                        AccessibilityTreePruner.prune(
+                            packageName = context.packageName,
+                            root = sandboxSnapshot(),
+                            epoch = syntheticEpoch
                         )
                     }
+                    val stepEpoch = tree.epoch
+                    stateMachine.beginObserving(
+                        goal = goal,
+                        step = step,
+                        screenEpoch = stepEpoch,
+                        totalStepsEstimate = MAX_CLOUD_STEPS
+                    )
 
-                    is LlmResult.Failure -> {
-                        stateMachine.halt(
-                            HaltReason.Error(result.userMessage, result.technicalDetail),
-                            lastGoal = goal
+                    if (circuitBreaker.recordSnapshotAndCheckLoop(tree.serializedText) == VerificationOutcome.StalledLoopDetected) {
+                        stateMachine.halt(HaltReason.CircuitBreakerLoop, lastGoal = goal)
+                        logResult(goal, "Circuit Breaker", "Halted Loop", RiskTier.TIER_1_INSTANT, "UI Diff Guard", startMs, stepEpoch)
+                        return@launch
+                    }
+
+                    val isQuestion = step == 1 && (
+                        goal.endsWith("?") ||
+                            goal.lowercase().startsWith("what") ||
+                            goal.lowercase().startsWith("explain") ||
+                            goal.lowercase().startsWith("read")
                         )
-                        logResult(
-                            goal,
-                            "AI Planner",
-                            "Failed",
-                            RiskTier.TIER_1_INSTANT,
-                            "Layer 2 (Gemini AI Logic)",
-                            startMs,
-                            epoch,
-                            result.technicalDetail
-                        )
+
+                    val result = if (isQuestion) {
+                        llmProvider.answerScreenQuestion(goal, tree)
+                    } else {
+                        llmProvider.planNextAction(goal, tree, scratchpad.snapshot())
+                    }
+
+                    val epochStillFresh = if (a11yService != null) {
+                        JarvisAccessibilityService.screenEpoch.value == stepEpoch
+                    } else {
+                        circuitBreaker.isEpochFresh(stepEpoch)
+                    }
+                    if (!epochStillFresh) {
+                        stateMachine.halt(HaltReason.StaleScreenEpoch, lastGoal = goal)
+                        logResult(goal, "Epoch Guard", "Stale Discarded", RiskTier.TIER_1_INSTANT, "Linearizability", startMs, stepEpoch)
+                        return@launch
+                    }
+
+                    when (result) {
+                        is LlmResult.Failure -> {
+                            stateMachine.halt(
+                                HaltReason.Error(result.userMessage, result.technicalDetail),
+                                lastGoal = goal
+                            )
+                            logResult(
+                                goal,
+                                "AI Planner",
+                                "Failed",
+                                RiskTier.TIER_1_INSTANT,
+                                "Layer 2 (Gemini AI Logic)",
+                                startMs,
+                                stepEpoch,
+                                result.technicalDetail
+                            )
+                            return@launch
+                        }
+
+                        is LlmResult.Success -> {
+                            preferences.recordTokenUsage(result.response.estimatedTokens)
+                            val groundedResult = ActionBoundaryParser.groundToTree(result.response.action, tree)
+                            if (groundedResult is GroundingResult.Rejected) {
+                                stateMachine.halt(groundedResult.reason, lastGoal = goal)
+                                logResult(
+                                    goal,
+                                    "Grounding Guard",
+                                    "Rejected",
+                                    RiskTier.TIER_1_INSTANT,
+                                    "Layer 2 (${result.response.modelUsed})",
+                                    startMs,
+                                    stepEpoch,
+                                    groundedResult.detail
+                                )
+                                return@launch
+                            }
+                            val grounded = groundedResult as GroundingResult.Grounded
+                            val flagSecure = isSandboxContext && _sandboxState.value.simulateFlagSecure
+                            val verdict = ActionSafetyGate.classify(
+                                action = grounded.action,
+                                currentPackage = tree.packageName,
+                                nodeText = grounded.nodeText,
+                                isFlagSecure = flagSecure,
+                                safeModeEnabled = settings.value.safeModeEnabled,
+                                blockedPackages = activeBlockedPackageSet()
+                            )
+                            val routeLayer = "Layer 2 (${result.response.modelUsed})"
+
+                            if (verdict.tier != RiskTier.TIER_1_INSTANT) {
+                                handleVerifiedAction(
+                                    goal = goal,
+                                    action = grounded.action,
+                                    tier = verdict.tier,
+                                    spokenPrompt = verdict.spokenPrompt,
+                                    routeLayer = routeLayer,
+                                    startMs = startMs,
+                                    epoch = stepEpoch,
+                                    targetTag = null,
+                                    targetBounds = grounded.targetBounds
+                                )
+                                return@launch
+                            }
+
+                            val message = executeActionInline(
+                                goal = goal,
+                                action = grounded.action,
+                                tier = verdict.tier,
+                                routeLayer = routeLayer,
+                                startMs = startMs,
+                                epoch = stepEpoch,
+                                step = step,
+                                totalSteps = MAX_CLOUD_STEPS,
+                                targetTag = null,
+                                targetBounds = grounded.targetBounds,
+                                finishGoal = (grounded.action is JarvisAction.Speak && grounded.action.endSession) ||
+                                    step == MAX_CLOUD_STEPS
+                            )
+                            if ((grounded.action is JarvisAction.Speak && grounded.action.endSession) ||
+                                step == MAX_CLOUD_STEPS
+                            ) {
+                                return@launch
+                            }
+                            scratchpad.put("step_$step", message)
+                            delay(STEP_SETTLE_MS)
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -453,7 +521,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         routeLayer: String,
         startMs: Long,
         epoch: Long,
-        targetTag: String?
+        targetTag: String?,
+        targetBounds: NormalizedBounds? = null
     ) {
         when (tier) {
             RiskTier.BLOCKED_OS_SECURITY -> {
@@ -500,15 +569,24 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         remaining = (remaining - 100L).coerceAtLeast(0L)
                         stateMachine.tickConfirmation(remaining)
                     }
-                    stateMachine.consumePendingConfirmation()
-                    executeActionNow(goal, action, tier, routeLayer, startMs, epoch, targetTag)
+                    val stillPending = stateMachine.consumePendingConfirmation() ?: return@launch
+                    executeActionNow(
+                        goal = stillPending.goal,
+                        action = stillPending.action,
+                        tier = stillPending.tier,
+                        routeLayer = routeLayer,
+                        startMs = startMs,
+                        epoch = epoch,
+                        targetTag = targetTag,
+                        targetBounds = targetBounds
+                    )
                 }
             }
 
             RiskTier.TIER_1_INSTANT -> {
                 cancelActiveJob()
                 activeTaskJob = viewModelScope.launch {
-                    executeActionNow(goal, action, tier, routeLayer, startMs, epoch, targetTag)
+                    executeActionNow(goal, action, tier, routeLayer, startMs, epoch, targetTag, targetBounds)
                 }
             }
         }
@@ -521,9 +599,44 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         routeLayer: String,
         startMs: Long,
         epoch: Long,
-        targetTag: String?
+        targetTag: String?,
+        targetBounds: NormalizedBounds? = null
     ) {
-        stateMachine.beginExecuting(goal = goal, action = action, step = 1, totalStepsEstimate = 1)
+        executeActionInline(
+            goal = goal,
+            action = action,
+            tier = tier,
+            routeLayer = routeLayer,
+            startMs = startMs,
+            epoch = epoch,
+            step = 1,
+            totalSteps = 1,
+            targetTag = targetTag,
+            targetBounds = targetBounds,
+            finishGoal = true
+        )
+    }
+
+    private suspend fun executeActionInline(
+        goal: String,
+        action: JarvisAction,
+        tier: RiskTier,
+        routeLayer: String,
+        startMs: Long,
+        epoch: Long,
+        step: Int,
+        totalSteps: Int,
+        targetTag: String?,
+        targetBounds: NormalizedBounds?,
+        finishGoal: Boolean
+    ): String {
+        stateMachine.beginExecuting(
+            goal = goal,
+            action = action,
+            step = step,
+            totalStepsEstimate = totalSteps,
+            targetBounds = targetBounds
+        )
         if (targetTag != null) {
             _sandboxState.update { it.copy(highlightedTargetTag = targetTag) }
         }
@@ -535,12 +648,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         _lastAssistantReply.value = resultMessage
         speech.speak(resultMessage, settings.value.speedPreset.speechRate, settings.value.whisperMode)
 
-        stateMachine.halt(
-            reason = HaltReason.Error(resultMessage),
-            lastGoal = goal,
-            completedCleanly = true
-        )
         logResult(goal, resolveAppLabel(action, targetTag), "Done", tier, routeLayer, startMs, epoch, resultMessage)
+        if (finishGoal) {
+            stateMachine.halt(
+                reason = HaltReason.Error(resultMessage),
+                lastGoal = goal,
+                completedCleanly = true
+            )
+        }
+        return resultMessage
     }
 
     private fun performPlatformAction(action: JarvisAction, targetTag: String?): String {
