@@ -52,6 +52,16 @@ adb pull /sdcard/window_dump.xml "$OUT_DIR/window_dump.xml" >/dev/null || true
 adb exec-out screencap -p > "$OUT_DIR/after.png"
 adb logcat -v epoch -d -s JarvisMetrics:I AppCheckInit:I JarvisA11yService:I JarvisViewModel:I JarvisOverlayService:I GeminiAiLogicProvider:I AndroidRuntime:E > "$OUT_DIR/logcat.txt"
 
-echo "[6/6 VERIFY] Checking crash invariants..."
+echo "[6/6 VERIFY] Checking crash invariants and scoring metrics..."
 grep -q "FATAL EXCEPTION" "$OUT_DIR/logcat.txt" && { echo "FAIL: Crash detected"; exit 1; }
+if command -v python3 >/dev/null 2>&1; then
+  if [ -n "$CUSTOM_APK" ]; then
+    python3 scripts/score-jarvis-metrics.py "$OUT_DIR/logcat.txt" --apk "$APK_PATH"
+  else
+    python3 scripts/score-jarvis-metrics.py "$OUT_DIR/logcat.txt" --apk "$APK_PATH" || \
+      echo "WARN: Scorecard reported a threshold breach (expected on unshrunk debug APK > 25.00 MB)."
+  fi
+else
+  echo "WARN: python3 not found; skipping JarvisMetrics scorecard summary."
+fi
 echo "PASS: Evidence saved to $OUT_DIR"
