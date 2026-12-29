@@ -127,6 +127,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { repository.seedDefaultsIfEmpty() }
     }
 
+    fun reportMicPermissionDenied() {
+        stateMachine.halt(
+            HaltReason.Error("Microphone permission denied. Allow mic access in Settings or type your command below.")
+        )
+    }
+
     fun startVoiceListening() {
         if (platformExecutor.checkIsInCall()) {
             _isInCall.value = true
@@ -138,14 +144,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         speech.playEarcon(EarconType.WAKE, settings.value.earconsEnabled)
         stateMachine.startListening()
         resetAutoSleepTimer()
-
         speech.startListening(
             onPartial = { partial ->
-                if (LocalIntentRouter.isKillSwitch(partial)) {
-                    triggerKillSwitch()
-                } else {
-                    stateMachine.updateTranscript(partial)
-                }
+                if (LocalIntentRouter.isKillSwitch(partial)) triggerKillSwitch()
+                else stateMachine.updateTranscript(partial)
             },
             onFinal = { finalText -> submitCommand(finalText) },
             onError = { err -> stateMachine.halt(HaltReason.Error(err)) }
@@ -299,24 +301,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             JarvisOverlayService.stop(context)
         }
     }
-    fun saveMacro(triggerPhrase: String, targetCommand: String, description: String) {
+    fun saveMacro(triggerPhrase: String, targetCommand: String, description: String) =
         viewModelScope.launch { repository.saveMacro(triggerPhrase, targetCommand, description) }
-    }
-    fun deleteMacro(id: Long) {
-        viewModelScope.launch { repository.deleteMacro(id) }
-    }
-    fun saveAlias(alias: String, displayName: String, phoneNumber: String) {
+    fun deleteMacro(id: Long) = viewModelScope.launch { repository.deleteMacro(id) }
+    fun saveAlias(alias: String, displayName: String, phoneNumber: String) =
         viewModelScope.launch { repository.saveAlias(alias, displayName, phoneNumber) }
-    }
-    fun deleteAlias(id: Long) {
-        viewModelScope.launch { repository.deleteAlias(id) }
-    }
-    fun toggleBlockedApp(app: BlockedAppEntity, blocked: Boolean) {
+    fun deleteAlias(id: Long) = viewModelScope.launch { repository.deleteAlias(id) }
+    fun toggleBlockedApp(app: BlockedAppEntity, blocked: Boolean) =
         viewModelScope.launch { repository.setBlockedApp(app, blocked) }
-    }
-    fun clearAuditLogs() {
-        viewModelScope.launch { repository.clearLogs() }
-    }
+    fun clearAuditLogs() = viewModelScope.launch { repository.clearLogs() }
 
     private fun runCloudBrain(goal: String, isSandboxContext: Boolean, startMs: Long, initialEpoch: Long) {
         if (!platformExecutor.checkIsOnline()) {

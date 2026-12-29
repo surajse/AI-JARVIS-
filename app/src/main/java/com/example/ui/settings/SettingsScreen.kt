@@ -40,6 +40,7 @@ import com.example.data.BlockedAppEntity
 import com.example.data.JarvisSettings
 import com.example.data.SpeedPreset
 import com.example.ui.theme.JarvisThemeExtras
+import com.example.voice.JarvisSpeechAndEarcon
 
 @Composable
 fun SettingsScreen(
@@ -159,6 +160,16 @@ fun SettingsScreen(
                         Text("Grant Overlay Permission")
                     }
                 }
+                val aecReady = remember { JarvisSpeechAndEarcon.isHardwareAecAvailable() }
+                Text(
+                    text = if (aecReady) {
+                        "Hardware echo canceller (AEC): Available for stop-word spotter."
+                    } else {
+                        "Hardware echo canceller (AEC): Unavailable on this device."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             // Safety & Audio Feedback

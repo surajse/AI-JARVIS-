@@ -7,10 +7,11 @@
 - [x] Stage 1: Local-only Room DB (Audit Log, Macros, Contact Aliases, Icon Label Cache, Blocked Apps)
 - [x] Stage 1: Calm Precision UI (Zero-Touch Home, Dynamic-Island Top Pill HUD, Practice Sandbox, 4-Step Caregiver Wizard, Activity Log, Settings)
 - [x] Stage 1: Grounded `ActionBoundaryParser` (strict Moshi `@JsonClass` + `groundToTree` bounds/epoch resolution) & bounded 6-step `JarvisViewModel` loop with real DOM label safety checks
-- [x] Stage 1: Shared `JarvisRuntimeHolder` singleton, live `JarvisOverlayService` (semantic accents, dynamic `FLAG_NOT_FOCUSABLE` touch-flag switching, interactive coral STOP button, `1.5dp` amber focus ring), `JarvisViewModel` refactored to 465 lines (`JarvisPlatformExecutor` + `CloudTaskRunner`), and zero `org.json` imports under `app/src/main/java/`
+- [x] Stage 1: Shared `JarvisRuntimeHolder` singleton, live `JarvisOverlayService` (semantic accents, dynamic `FLAG_NOT_FOCUSABLE` touch-flag switching, interactive coral STOP button, `1.5dp` amber focus ring), `JarvisViewModel` refactored to 490 lines (`JarvisPlatformExecutor` + `CloudTaskRunner`), and zero `org.json` imports under `app/src/main/java/`
 - [x] Stage 1: Overlay HUD lifecycle controls wired end-to-end (`JarvisOverlayService.start/stop` gated on `Settings.canDrawOverlays`, `isRunning: StateFlow<Boolean>`, persisted `overlayHudEnabled`, live Settings & Caregiver Wizard controls with zero dead-end toggles)
 - [x] Stage 1: Fixed `UiDiffCircuitBreaker` loop-detection bug (strip volatile `epoch=<n>` header before SHA-256 hashing so identical DOMs trip `CircuitBreakerLoop`)
-- [x] Stage 1: 40/40 unit & Robolectric tests passing (`CloudTaskRunnerTest`, `ActionSafetyGateTest`, `ActionBoundaryParserTest`, `JarvisStateMachineTest`, `HudOverlaySpecTest`, `AccessibilityTreePrunerTest`, `UiDiffCircuitBreakerTest`, `LocalIntentRouterTest`)
+- [x] Stage 2 prep: Runtime `RECORD_AUDIO` gate on Home Speak button, non-blocking API 33+ `POST_NOTIFICATIONS` request before foreground HUD start, coroutine-managed earcon playback with deterministic `AudioTrack` cleanup, `SpeechRecognizer` error mapper, call-mute guard, and `AcousticEchoCanceler` availability check
+- [x] Stage 1/2 prep: 43/43 unit & Robolectric tests passing (`VoiceReadinessTest`, `CloudTaskRunnerTest`, `ActionSafetyGateTest`, `ActionBoundaryParserTest`, `JarvisStateMachineTest`, `HudOverlaySpecTest`, `AccessibilityTreePrunerTest`, `UiDiffCircuitBreakerTest`, `LocalIntentRouterTest`)
 - [ ] Stage 2: Physical device ADB validation via `scripts/verify-jarvis.sh`
 - [ ] Stage 2: On-device ONNX wake word & `<200ms` hardware-AEC stop spotter
 - [ ] Stage 3: On-demand `MediaProjection` vision fallback + 10-app release APK benchmark suite

@@ -1,5 +1,9 @@
 package com.example.ui.home
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -60,15 +64,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.core.state.JarvisState
 import com.example.data.JarvisSettings
 import com.example.ui.theme.JarvisThemeExtras
+import com.example.voice.JarvisSpeechAndEarcon
+import com.example.voice.VoiceStartDecision
 import kotlinx.coroutines.delay
 
 private val EXAMPLE_SETS = listOf(
@@ -85,6 +93,7 @@ fun HomeScreen(
     isInCall: Boolean,
     accessibilityConnected: Boolean,
     onStartVoice: () -> Unit,
+    onMicPermissionDenied: () -> Unit,
     onSubmitCommand: (String) -> Unit,
     onStop: () -> Unit,
     onOpenSandbox: () -> Unit,
@@ -92,8 +101,19 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val accents = JarvisThemeExtras.colors
+    val context = LocalContext.current
     var commandText by remember { mutableStateOf("") }
     var exampleSetIndex by remember { mutableIntStateOf(0) }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onStartVoice()
+        } else {
+            onMicPermissionDenied()
+        }
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -141,7 +161,24 @@ fun HomeScreen(
             modifier = Modifier
                 .size(220.dp)
                 .clip(CircleShape)
-                .clickable(onClick = { if (isActive) onStop() else onStartVoice() })
+                .clickable(
+                    onClick = {
+                        if (isActive) {
+                            onStop()
+                        } else {
+                            val hasMic = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            when (JarvisSpeechAndEarcon.decideVoiceStart(hasMic, isInCall)) {
+                                VoiceStartDecision.START -> onStartVoice()
+                                VoiceStartDecision.BLOCKED_IN_CALL -> onStartVoice()
+                                VoiceStartDecision.NEEDS_MIC_PERMISSION ->
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                    }
+                )
                 .semantics {
                     contentDescription = if (isActive) "Stop Jarvis" else "Start listening"
                 }

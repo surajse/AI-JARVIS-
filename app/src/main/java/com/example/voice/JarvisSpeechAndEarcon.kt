@@ -4,13 +4,23 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.audiofx.AcousticEchoCanceler
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.exp
@@ -25,7 +35,14 @@ enum class EarconType {
     HALT
 }
 
+enum class VoiceStartDecision {
+    START,
+    BLOCKED_IN_CALL,
+    NEEDS_MIC_PERMISSION
+}
+
 class JarvisSpeechAndEarcon(private val context: Context) : TextToSpeech.OnInitListener {
+    private val audioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var speechRecognizer: SpeechRecognizer? = null
@@ -56,20 +73,25 @@ class JarvisSpeechAndEarcon(private val context: Context) : TextToSpeech.OnInitL
 
     fun stopSpeaking() {
         runCatching { tts?.stop() }
+            .onFailure { e -> Log.w(TAG, "TTS stop failed: ${e.message}") }
     }
 
     fun playEarcon(type: EarconType, enabled: Boolean) {
         if (!enabled) return
-        Thread {
-            runCatching {
+        audioScope.launch {
+            try {
                 when (type) {
                     EarconType.WAKE -> playToneSequence(listOf(523.25 to 45, 659.25 to 60), 0.22)
                     EarconType.TAP -> playToneSequence(listOf(880.0 to 24), 0.14)
                     EarconType.COUNTDOWN -> playToneSequence(listOf(330.0 to 70), 0.18)
                     EarconType.HALT -> playToneSequence(listOf(440.0 to 40, 293.66 to 75), 0.24)
                 }
-            }.onFailure { e -> Log.w(TAG, "Earcon playback skipped: ${e.message}") }
-        }.start()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Earcon playback skipped: ${e.message}")
+            }
+        }
     }
 
     fun startListening(
@@ -77,6 +99,10 @@ class JarvisSpeechAndEarcon(private val context: Context) : TextToSpeech.OnInitL
         onFinal: (String) -> Unit,
         onError: (String) -> Unit
     ) {
+        if (isDeviceInCall()) {
+            onError("Microphone paused during an active phone call.")
+            return
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             onError("On-device speech recognizer unavailable. Type your command below.")
             return
@@ -84,13 +110,14 @@ class JarvisSpeechAndEarcon(private val context: Context) : TextToSpeech.OnInitL
         stopListening()
         speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
             setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
+                override fun onReadyForSpeech(params: Bundle?) = Unit
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() = Unit
+
                 override fun onError(error: Int) {
-                    onError("Speech input ended (code $error). Try speaking again or type below.")
+                    onError(mapSpeechRecognizerError(error))
                 }
 
                 override fun onResults(results: Bundle?) {
@@ -98,7 +125,7 @@ class JarvisSpeechAndEarcon(private val context: Context) : TextToSpeech.OnInitL
                     if (!best.isNullOrBlank()) {
                         onFinal(best)
                     } else {
-                        onError("Could not hear a command.")
+                        onError(mapSpeechRecognizerError(SpeechRecognizer.ERROR_NO_MATCH))
                     }
                 }
 
@@ -107,7 +134,7 @@ class JarvisSpeechAndEarcon(private val context: Context) : TextToSpeech.OnInitL
                     if (!partial.isNullOrBlank()) onPartial(partial)
                 }
 
-                override fun onEvent(eventType: Int, params: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
             })
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -116,28 +143,40 @@ class JarvisSpeechAndEarcon(private val context: Context) : TextToSpeech.OnInitL
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         runCatching { speechRecognizer?.startListening(intent) }
-            .onFailure { onError("Microphone unavailable right now.") }
+            .onFailure { e ->
+                Log.w(TAG, "SpeechRecognizer start failed", e)
+                onError("Microphone unavailable right now. You can type your command below.")
+            }
     }
 
     fun stopListening() {
         runCatching {
             speechRecognizer?.stopListening()
             speechRecognizer?.destroy()
-        }
+        }.onFailure { e -> Log.w(TAG, "SpeechRecognizer stop failed: ${e.message}") }
         speechRecognizer = null
     }
 
     fun release() {
         stopListening()
         stopSpeaking()
+        audioScope.cancel()
         runCatching { tts?.shutdown() }
+            .onFailure { e -> Log.w(TAG, "TTS shutdown failed: ${e.message}") }
         tts = null
     }
 
-    private fun playToneSequence(notes: List<Pair<Double, Int>>, gain: Double) {
-        val sampleRate = 22050
+    private fun isDeviceInCall(): Boolean {
+        val mode = context.getSystemService(AudioManager::class.java)?.mode ?: AudioManager.MODE_NORMAL
+        return mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION
+    }
+
+    private suspend fun playToneSequence(notes: List<Pair<Double, Int>>, gain: Double) {
+        val sampleRate = 22_050
+        val totalDurationMs = notes.sumOf { it.second }.toLong()
         val totalSamples = notes.sumOf { (sampleRate * it.second) / 1000 }
         if (totalSamples <= 0) return
+
         val pcm = ShortArray(totalSamples)
         var offset = 0
         for ((freq, durationMs) in notes) {
@@ -146,11 +185,14 @@ class JarvisSpeechAndEarcon(private val context: Context) : TextToSpeech.OnInitL
                 val t = i.toDouble() / sampleRate
                 val env = exp(-i.toDouble() / (count * 0.45))
                 val sample = sin(2.0 * PI * freq * t) * env * gain
-                pcm[offset + i] = (sample * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                pcm[offset + i] = (sample * Short.MAX_VALUE)
+                    .toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
             }
             offset += count
         }
-        val bufferBytes = pcm.size * 2
+
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -165,21 +207,60 @@ class JarvisSpeechAndEarcon(private val context: Context) : TextToSpeech.OnInitL
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(bufferBytes)
+            .setBufferSizeInBytes(pcm.size * 2)
             .setTransferMode(AudioTrack.MODE_STATIC)
             .build()
-        track.write(pcm, 0, pcm.size)
-        track.notificationMarkerPosition = pcm.size
-        track.setPlaybackPositionUpdateListener(object : AudioTrack.OnPlaybackPositionUpdateListener {
-            override fun onMarkerReached(audioTrack: AudioTrack?) {
-                runCatching {
-                    audioTrack?.stop()
-                    audioTrack?.release()
-                }
-            }
 
-            override fun onPeriodicNotification(audioTrack: AudioTrack?) {}
-        })
-        track.play()
+        try {
+            track.write(pcm, 0, pcm.size)
+            track.play()
+            delay(totalDurationMs + 150L)
+        } finally {
+            runCatching { track.stop() }
+                .onFailure { e -> Log.w(TAG, "AudioTrack stop skipped: ${e.message}") }
+            runCatching { track.release() }
+                .onFailure { e -> Log.w(TAG, "AudioTrack release skipped: ${e.message}") }
+        }
+    }
+
+    companion object {
+        fun decideVoiceStart(hasMicPermission: Boolean, isInCall: Boolean): VoiceStartDecision = when {
+            isInCall -> VoiceStartDecision.BLOCKED_IN_CALL
+            !hasMicPermission -> VoiceStartDecision.NEEDS_MIC_PERMISSION
+            else -> VoiceStartDecision.START
+        }
+
+        fun shouldRequestPostNotifications(sdkInt: Int, hasNotificationPermission: Boolean): Boolean =
+            sdkInt >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission
+
+        fun isHardwareAecAvailable(): Boolean =
+            runCatching { AcousticEchoCanceler.isAvailable() }.getOrDefault(false)
+
+        fun mapSpeechRecognizerError(errorCode: Int): String = when (errorCode) {
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                "Microphone permission needed. Allow it to speak hands-free or type below."
+            SpeechRecognizer.ERROR_NO_MATCH ->
+                "I didn't catch that. Try speaking closer or type your command below."
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                "No speech heard. Tap Speak whenever you're ready."
+            SpeechRecognizer.ERROR_AUDIO ->
+                "Microphone audio issue detected. Check if another app is using the mic."
+            SpeechRecognizer.ERROR_NETWORK,
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                "Voice service is offline. Local typed commands still work immediately."
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                "Speech recognizer is busy. Wait a moment and tap Speak again."
+            SpeechRecognizer.ERROR_SERVER,
+            SpeechRecognizer.ERROR_SERVER_DISCONNECTED ->
+                "Speech service is temporarily unavailable. Try again or type below."
+            SpeechRecognizer.ERROR_CLIENT ->
+                "Listening cancelled. Tap Speak whenever you're ready."
+            SpeechRecognizer.ERROR_TOO_MANY_REQUESTS ->
+                "Voice requests paused briefly. Wait a moment or type below."
+            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+                "Selected speech language is unavailable on this device."
+            else -> "Voice input paused. Tap Speak to retry or type your command below."
+        }
     }
 }

@@ -1,5 +1,10 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,8 +35,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -45,6 +52,7 @@ import com.example.ui.sandbox.PracticeSandboxScreen
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.setup.CaregiverWizardScreen
 import com.example.ui.theme.JarvisTheme
+import com.example.voice.JarvisSpeechAndEarcon
 
 private enum class JarvisRoute(
     val label: String,
@@ -76,7 +84,31 @@ fun JarvisApp(
     val blockedApps by viewModel.blockedApps.collectAsStateWithLifecycle()
     val sandboxState by viewModel.sandboxState.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.setOverlayHudEnabled(true)
+    }
+
+    val requestToggleOverlayHud: (Boolean) -> Unit = { enabled ->
+        if (enabled) {
+            val hasNotifPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            if (JarvisSpeechAndEarcon.shouldRequestPostNotifications(Build.VERSION.SDK_INT, hasNotifPerm)) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                viewModel.setOverlayHudEnabled(true)
+            }
+        } else {
+            viewModel.setOverlayHudEnabled(false)
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -171,6 +203,7 @@ fun JarvisApp(
                                 isInCall = isInCall,
                                 accessibilityConnected = a11yConnected,
                                 onStartVoice = viewModel::startVoiceListening,
+                                onMicPermissionDenied = viewModel::reportMicPermissionDenied,
                                 onSubmitCommand = { cmd -> viewModel.submitCommand(cmd, isSandboxContext = false) },
                                 onStop = viewModel::triggerKillSwitch,
                                 onOpenSandbox = { currentRoute = JarvisRoute.SANDBOX },
@@ -199,7 +232,7 @@ fun JarvisApp(
                                 blockedApps = blockedApps,
                                 onUpdateSettings = viewModel::updateSettings,
                                 onSelectSpeed = viewModel::setSpeedPreset,
-                                onToggleOverlayHud = { enabled -> viewModel.setOverlayHudEnabled(enabled) },
+                                onToggleOverlayHud = requestToggleOverlayHud,
                                 onSyncOverlay = viewModel::syncOverlayService,
                                 onToggleBlockedApp = viewModel::toggleBlockedApp,
                                 onOpenWizard = { currentRoute = JarvisRoute.WIZARD },
@@ -238,7 +271,7 @@ fun JarvisApp(
 
                             JarvisRoute.WIZARD -> CaregiverWizardScreen(
                                 overlayRunning = overlayRunning,
-                                onToggleOverlayHud = { enabled -> viewModel.setOverlayHudEnabled(enabled) },
+                                onToggleOverlayHud = requestToggleOverlayHud,
                                 onSyncOverlay = viewModel::syncOverlayService,
                                 onBack = { currentRoute = JarvisRoute.HOME },
                                 onOpenSandbox = { currentRoute = JarvisRoute.SANDBOX },
