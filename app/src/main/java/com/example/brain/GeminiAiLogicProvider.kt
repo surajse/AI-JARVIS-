@@ -22,7 +22,6 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
-import org.json.JSONObject
 
 private const val TAG = "GeminiAiLogicProvider"
 private const val PRIMARY_MODEL = "gemini-4-hydrogen"
@@ -151,9 +150,7 @@ class GeminiAiLogicProvider : LlmProvider {
             }
 
             val parsed = ActionBoundaryParser.parseJson(rawJson, uiTree.epoch)
-            val reasoning = runCatching {
-                JSONObject(rawJson).optString("reasoningBrief").trim()
-            }.getOrDefault("").ifEmpty { "Planning next step" }
+            val reasoning = ActionBoundaryParser.extractReasoningBrief(rawJson)
 
             when (parsed) {
                 is ActionParseResult.Valid -> LlmResult.Success(

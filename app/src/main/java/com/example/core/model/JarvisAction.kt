@@ -170,12 +170,26 @@ internal data class RawActionEnvelope(
     val uri: String? = null,
     val packageName: String? = null,
     val message: String? = null,
-    val endSession: Boolean? = null
+    val endSession: Boolean? = null,
+    val reasoningBrief: String? = null
 )
 
 object ActionBoundaryParser {
     private val moshi: Moshi = Moshi.Builder().build()
     private val envelopeAdapter = moshi.adapter(RawActionEnvelope::class.java)
+
+    fun extractReasoningBrief(rawJson: String, fallback: String = "Planning next step"): String {
+        val env = try {
+            envelopeAdapter.fromJson(rawJson)
+        } catch (_: JsonDataException) {
+            null
+        } catch (_: JsonEncodingException) {
+            null
+        } catch (_: IOException) {
+            null
+        }
+        return env?.reasoningBrief?.trim().orEmpty().ifEmpty { fallback }
+    }
 
     fun parseJson(rawJson: String, currentEpoch: Long): ActionParseResult {
         val env = try {

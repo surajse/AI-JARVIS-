@@ -19,6 +19,7 @@
     <string name="status_halted">Halted</string>
 
     <string name="action_stop">STOP</string>
+    <string name="cd_stop_button">Stop Jarvis immediately</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_confirm_now">Confirm</string>
     <string name="action_dismiss">Dismiss</string>
