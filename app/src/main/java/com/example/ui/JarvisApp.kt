@@ -29,6 +29,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,7 +45,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.core.model.HaltReason
 import com.example.core.model.JarvisAction
+import com.example.core.state.JarvisState
 import com.example.ui.audit.ActivityLogScreen
 import com.example.ui.home.HomeScreen
 import com.example.ui.hud.JarvisTopPillHud
@@ -53,6 +56,7 @@ import com.example.ui.settings.SettingsScreen
 import com.example.ui.setup.CaregiverWizardScreen
 import com.example.ui.theme.JarvisTheme
 import com.example.voice.JarvisSpeechAndEarcon
+import kotlinx.coroutines.delay
 
 private enum class JarvisRoute(
     val label: String,
@@ -123,6 +127,18 @@ fun JarvisApp(
 
     var currentRoute by rememberSaveable { mutableStateOf(JarvisRoute.HOME) }
     val showPrimaryNav = currentRoute in PRIMARY_TABS
+
+    LaunchedEffect(jarvisState, currentRoute) {
+        val halted = jarvisState as? JarvisState.Halted
+        if (halted?.reason is HaltReason.Completed) {
+            if (currentRoute != JarvisRoute.HOME) {
+                viewModel.dismissBanner()
+            } else {
+                delay(4_000L)
+                viewModel.dismissBanner()
+            }
+        }
+    }
 
     JarvisTheme(darkTheme = settings.darkTheme) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {

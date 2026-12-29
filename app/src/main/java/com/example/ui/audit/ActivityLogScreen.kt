@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AuditLogEntity
 import com.example.data.ContactAliasEntity
 import com.example.data.MacroEntity
+import com.example.perception.JarvisPlatformExecutor
 import com.example.ui.theme.JarvisThemeExtras
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -267,7 +268,7 @@ private fun TimelineTab(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "${entry.appLabel} · ${entry.routeLayer} · ${entry.latencyMs}ms",
+                        text = "${JarvisPlatformExecutor.formatAppLabel(entry.appLabel)} · ${entry.routeLayer} · ${entry.latencyMs}ms",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -182,4 +182,28 @@ class JarvisPlatformExecutorTest {
         assertTrue(sandboxDraft is ExecutionOutcome.Succeeded)
         assertEquals("Hello", drafted)
     }
+
+    @Test
+    fun videoBug_formatAppLabelNeverLeaksRawIntentUri() {
+        val ytUri = "intent://#Intent;package=com.google.android.youtube;end;"
+        assertEquals("YouTube", JarvisPlatformExecutor.formatAppLabel(ytUri, ytUri))
+        assertEquals("YouTube", JarvisPlatformExecutor.formatAppLabel("", ytUri))
+        assertEquals("WhatsApp", JarvisPlatformExecutor.formatAppLabel("intent://#Intent;package=com.whatsapp;end;"))
+        assertEquals("Chrome", JarvisPlatformExecutor.formatAppLabel("app://com.android.chrome"))
+        assertEquals("YouTube: arijit singh song", JarvisPlatformExecutor.formatAppLabel("YouTube: arijit singh song", ytUri))
+    }
+
+    @Test
+    fun videoBug_classifyLaunchUriAndDispatchUseCleanLabel() {
+        val raw = "intent://#Intent;package=com.google.android.youtube;end;"
+        val parsed = JarvisPlatformExecutor.classifyLaunchUri(raw, explicitPackage = null)
+        assertEquals("com.google.android.youtube", parsed.packageName)
+        assertTrue(parsed.isIntentScheme)
+
+        val outcome = JarvisPlatformExecutor.dispatchAction(
+            action = JarvisAction.OpenIntent(uri = raw, label = raw),
+            hooks = hooks(intentResult = Result.success(Unit))
+        )
+        assertEquals(ExecutionOutcome.Succeeded("Opened YouTube."), outcome)
+    }
 }

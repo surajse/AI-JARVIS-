@@ -48,14 +48,36 @@ object LocalIntentRouter {
         "proceed"
     )
 
+    private data class AppLaunchSpec(
+        val keywords: List<String>,
+        val uri: String,
+        val defaultLabel: String,
+        val packageName: String? = null,
+        val labelByKeyword: Map<String, String> = emptyMap()
+    )
+
+    private val WAKE_PREFIX_REGEX = Regex("^(?:(?:hey|he|hi|ok|okay)\\s+jarvis|jarvis)\\b\\s*")
+    private val YOUTUBE_NOISE_WORDS = Regex("\\b(?:open|youtube|and|play|search|on|in|for|the|me|please|plz)\\b")
+
+    private val COMPOUND_ACTION_WORDS = setOf(
+        "send", "message", "msg", "text", "type", "write", "reply", "share",
+        "pay", "book", "order", "delete", "uninstall", "post", "search",
+        "aur", "bhej", "bhejo", "likh", "likho", "chala", "chalao", "kar", "karo", "gana", "gaana"
+    )
+
     private val APP_URI_REGISTRY = listOf(
-        Triple(listOf("youtube", "gaana", "video"), "https://www.youtube.com", "YouTube"),
-        Triple(listOf("whatsapp", "chat"), "https://wa.me/", "WhatsApp"),
-        Triple(listOf("chrome", "browser", "google"), "https://www.google.com", "Chrome"),
-        Triple(listOf("maps", "navigation", "rasta"), "geo:0,0?q=", "Maps"),
-        Triple(listOf("settings", "wifi"), "android.settings.SETTINGS", "Settings"),
-        Triple(listOf("camera", "selfie", "photo"), "android.media.action.IMAGE_CAPTURE", "Camera"),
-        Triple(listOf("alarm", "clock", "timer"), "android.intent.action.SHOW_ALARMS", "Clock")
+        AppLaunchSpec(listOf("youtube", "video"), "https://www.youtube.com", "YouTube", "com.google.android.youtube"),
+        AppLaunchSpec(listOf("whatsapp", "chat"), "app://com.whatsapp", "WhatsApp", "com.whatsapp"),
+        AppLaunchSpec(
+            keywords = listOf("chrome", "browser", "google"),
+            uri = "https://www.google.com",
+            defaultLabel = "Browser",
+            labelByKeyword = mapOf("chrome" to "Chrome", "browser" to "Browser", "google" to "Google")
+        ),
+        AppLaunchSpec(listOf("maps", "navigation", "rasta"), "geo:0,0?q=", "Maps"),
+        AppLaunchSpec(listOf("settings", "wifi"), "android.settings.SETTINGS", "Settings"),
+        AppLaunchSpec(listOf("camera", "selfie", "photo"), "android.media.action.IMAGE_CAPTURE", "Camera"),
+        AppLaunchSpec(listOf("alarm", "clock", "timer"), "android.intent.action.SHOW_ALARMS", "Clock")
     )
 
     private val DEFAULT_CONTACTS = listOf(
@@ -69,7 +91,7 @@ object LocalIntentRouter {
     )
 
     fun isKillSwitch(rawText: String): Boolean {
-        val norm = normalize(rawText)
+        val norm = stripWakePrefix(normalize(rawText))
         return norm in KILL_WORDS || norm.startsWith("stop ") || norm.startsWith("ruko ")
     }
 
@@ -80,7 +102,7 @@ object LocalIntentRouter {
         customMacros: List<MacroRecord> = emptyList(),
         depth: Int = 0
     ): LocalRouteResult {
-        val text = normalize(rawText)
+        val text = stripWakePrefix(normalize(rawText))
         if (text.isEmpty()) return LocalRouteResult.NeedsCloudBrain
 
         if (isKillSwitch(text)) {
@@ -106,7 +128,7 @@ object LocalIntentRouter {
         }
 
         // Emergency SOS beacon (offline-first)
-        if ("emergency" in text || "sos" in text || "help me" in text || "bachao" in text) {
+        if (hasAnyPhrase(text, listOf("emergency", "sos", "help me", "bachao"))) {
             val caregiver = (customAliases + DEFAULT_CONTACTS).firstOrNull()
                 ?: ContactAliasRecord("caregiver", "Primary Caregiver", "+910000000001")
             return LocalRouteResult.Matched(
@@ -120,39 +142,39 @@ object LocalIntentRouter {
 
         // Hardware toggles & device checks
         when {
-            ("torch" in text || "flashlight" in text || "light" in text) &&
-                ("off" in text || "band" in text) ->
+            hasAnyWord(text, listOf("torch", "flashlight", "light")) &&
+                hasAnyWord(text, listOf("off", "band")) ->
                 return LocalRouteResult.Matched(
                     JarvisAction.HardwareControl(HardwareCmd.TORCH_OFF),
                     "Flashlight off."
                 )
-            ("torch" in text || "flashlight" in text || "light" in text) &&
-                ("on" in text || "jala" in text || "turn" in text || text == "torch") ->
+            hasAnyWord(text, listOf("torch", "flashlight", "light")) &&
+                (hasAnyWord(text, listOf("on", "jala", "turn")) || text == "torch") ->
                 return LocalRouteResult.Matched(
                     JarvisAction.HardwareControl(HardwareCmd.TORCH_ON),
                     "Flashlight on."
                 )
-            "volume up" in text || "louder" in text || "awaaz badha" in text ->
+            hasAnyPhrase(text, listOf("volume up", "louder", "awaaz badha")) ->
                 return LocalRouteResult.Matched(
                     JarvisAction.HardwareControl(HardwareCmd.VOLUME_UP),
                     "Volume up."
                 )
-            "volume down" in text || "quieter" in text || "awaaz kam" in text ->
+            hasAnyPhrase(text, listOf("volume down", "quieter", "awaaz kam")) ->
                 return LocalRouteResult.Matched(
                     JarvisAction.HardwareControl(HardwareCmd.VOLUME_DOWN),
                     "Volume down."
                 )
-            "mute" in text || "silent" in text ->
+            hasAnyWord(text, listOf("mute", "silent")) ->
                 return LocalRouteResult.Matched(
                     JarvisAction.HardwareControl(HardwareCmd.VOLUME_MUTE),
                     "Muted."
                 )
-            "battery" in text || "charge" in text ->
+            hasAnyWord(text, listOf("battery", "charge")) ->
                 return LocalRouteResult.Matched(
                     JarvisAction.HardwareControl(HardwareCmd.BATTERY_STATUS),
                     "Checking battery."
                 )
-            "answer" in text && ("call" in text || "speaker" in text || text == "answer") ->
+            hasWord(text, "answer") && (hasAnyWord(text, listOf("call", "speaker")) || text == "answer") ->
                 return LocalRouteResult.Matched(
                     JarvisAction.HardwareControl(HardwareCmd.SPEAKER_ANSWER),
                     "Answering on speaker."
@@ -171,17 +193,17 @@ object LocalIntentRouter {
                     JarvisAction.Navigate(NavAction.HOME),
                     "Home."
                 )
-            "notification" in text ->
+            hasAnyWord(text, listOf("notification", "notifications")) ->
                 return LocalRouteResult.Matched(
                     JarvisAction.Navigate(NavAction.NOTIFICATIONS),
                     "Opening notifications."
                 )
-            "scroll up" in text || "upar" in text ->
+            hasAnyPhrase(text, listOf("scroll up", "upar")) ->
                 return LocalRouteResult.Matched(
                     JarvisAction.Scroll(ScrollDir.UP, currentEpoch),
                     "Scrolling up."
                 )
-            "scroll" in text || "next" in text || "neeche" in text ->
+            hasWord(text, "scroll") || hasWord(text, "neeche") || text == "next" || text == "next one" ->
                 return LocalRouteResult.Matched(
                     JarvisAction.Scroll(ScrollDir.DOWN, currentEpoch),
                     "Scrolling down."
@@ -189,7 +211,7 @@ object LocalIntentRouter {
         }
 
         // Fuzzy contact calling (e.g., "Call Papa", "Mummy ko call karo")
-        if ("call" in text || "dial" in text || "phone" in text) {
+        if (hasAnyWord(text, listOf("call", "dial", "phone")) && !hasAnyWord(text, listOf("message", "text", "whatsapp"))) {
             val allContacts = customAliases + DEFAULT_CONTACTS
             val matched = findBestContact(text, allContacts)
             if (matched != null) {
@@ -204,17 +226,16 @@ object LocalIntentRouter {
         }
 
         // Direct app / deep link launches
-        if ("open" in text || "kholo" in text || "launch" in text || "play" in text) {
-            if ("youtube" in text && ("play" in text || "search" in text)) {
+        if (hasAnyWord(text, listOf("open", "kholo", "launch", "play"))) {
+            if (hasWord(text, "youtube") &&
+                hasAnyWord(text, listOf("play", "search")) &&
+                !hasAnyWord(text, listOf("aur", "chala", "chalao", "kar", "karo", "gana", "gaana"))
+            ) {
                 val query = text
-                    .replace("open", "")
-                    .replace("youtube", "")
-                    .replace("and", "")
-                    .replace("play", "")
-                    .replace("search", "")
-                    .replace("on", "")
+                    .replace(YOUTUBE_NOISE_WORDS, " ")
+                    .replace(Regex("\\s+"), " ")
                     .trim()
-                if (query.isNotEmpty()) {
+                if (query.isNotEmpty() && !hasWord(query, "next")) {
                     val encoded = query.replace(" ", "+")
                     return LocalRouteResult.Matched(
                         JarvisAction.OpenIntent(
@@ -225,10 +246,15 @@ object LocalIntentRouter {
                     )
                 }
             }
-            for ((keywords, uri, label) in APP_URI_REGISTRY) {
-                if (keywords.any { it in text }) {
+            if (isCompoundCommand(text)) {
+                return LocalRouteResult.NeedsCloudBrain
+            }
+            for (spec in APP_URI_REGISTRY) {
+                val matchedKeyword = spec.keywords.firstOrNull { hasWord(text, it) }
+                if (matchedKeyword != null) {
+                    val label = spec.labelByKeyword[matchedKeyword] ?: spec.defaultLabel
                     return LocalRouteResult.Matched(
-                        JarvisAction.OpenIntent(uri = uri, label = label),
+                        JarvisAction.OpenIntent(uri = spec.uri, label = label, packageName = spec.packageName),
                         "Opening $label."
                     )
                 }
@@ -237,6 +263,33 @@ object LocalIntentRouter {
 
         return LocalRouteResult.NeedsCloudBrain
     }
+
+    private fun stripWakePrefix(text: String): String {
+        var cleaned = text
+        while (true) {
+            val next = WAKE_PREFIX_REGEX.replaceFirst(cleaned, "").trim()
+            if (next == cleaned) return cleaned
+            cleaned = next
+        }
+    }
+
+    private fun isCompoundCommand(text: String): Boolean {
+        val tokens = text.split(" ")
+        return tokens.any { it in COMPOUND_ACTION_WORDS } ||
+            hasAnyPhrase(text, listOf("and play", "and open", "next song", "to my"))
+    }
+
+    private fun hasWord(text: String, word: String): Boolean =
+        Regex("\\b${Regex.escape(word)}\\b").containsMatchIn(text)
+
+    private fun hasAnyWord(text: String, words: Collection<String>): Boolean =
+        words.any { hasWord(text, it) }
+
+    private fun hasAnyPhrase(text: String, phrases: Collection<String>): Boolean =
+        phrases.any { phrase ->
+            val pattern = phrase.trim().split(Regex("\\s+")).joinToString("\\s+") { Regex.escape(it) }
+            Regex("\\b$pattern\\b").containsMatchIn(text)
+        }
 
     private fun findBestContact(text: String, contacts: List<ContactAliasRecord>): ContactAliasRecord? {
         val exact = contacts.firstOrNull {

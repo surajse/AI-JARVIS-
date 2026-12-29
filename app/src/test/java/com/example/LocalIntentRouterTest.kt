@@ -75,4 +75,66 @@ class LocalIntentRouterTest {
                 result.action == JarvisAction.HardwareControl(HardwareCmd.VOLUME_MUTE)
         )
     }
+
+    @Test
+    fun videoBug_youtubeQueryStripsWakePhraseAndPreservesSongWord() {
+        val result = LocalIntentRouter.route("hey jarvis open YouTube and play Arijit Singh song", 1L)
+        assertTrue("Expected Matched OpenIntent, got $result", result is LocalRouteResult.Matched)
+        val action = (result as LocalRouteResult.Matched).action as JarvisAction.OpenIntent
+        assertEquals("YouTube: arijit singh song", action.label)
+        assertEquals("https://www.youtube.com/results?search_query=arijit+singh+song", action.uri)
+
+        val bieber = LocalIntentRouter.route("open YouTube and play Justin Bieber song", 1L)
+        val bieberAction = (bieber as LocalRouteResult.Matched).action as JarvisAction.OpenIntent
+        assertEquals("YouTube: justin bieber song", bieberAction.label)
+    }
+
+    @Test
+    fun videoBug_compoundWhatsappAndHinglishCommandsEscalateToCloudBrain() {
+        assertEquals(
+            LocalRouteResult.NeedsCloudBrain,
+            LocalIntentRouter.route("open WhatsApp and send message to my mummy how are you", 1L)
+        )
+        assertEquals(
+            LocalRouteResult.NeedsCloudBrain,
+            LocalIntentRouter.route("he Jarvis YouTube on kar aur Justin Bieber ka gana chala", 1L)
+        )
+        assertEquals(
+            LocalRouteResult.NeedsCloudBrain,
+            LocalIntentRouter.route("play the next song", 1L)
+        )
+    }
+
+    @Test
+    fun videoBug_plainWhatsappUsesPackageLaunchAndWordBoundariesPreventFalseMatches() {
+        val whatsapp = LocalIntentRouter.route("open WhatsApp", 1L)
+        assertTrue("Expected Matched OpenIntent, got $whatsapp", whatsapp is LocalRouteResult.Matched)
+        val waAction = (whatsapp as LocalRouteResult.Matched).action as JarvisAction.OpenIntent
+        assertEquals("WhatsApp", waAction.label)
+        assertEquals("com.whatsapp", waAction.packageName)
+        assertTrue("Must not emit broken empty wa.me link", !waAction.uri.contains("wa.me"))
+
+        assertEquals(
+            LocalRouteResult.NeedsCloudBrain,
+            LocalIntentRouter.route("open snapchat", 1L)
+        )
+        assertEquals(
+            LocalRouteResult.NeedsCloudBrain,
+            LocalIntentRouter.route("open chatgpt", 1L)
+        )
+    }
+
+    @Test
+    fun videoBug_openBrowserAndChromeRouteStrictlyToBrowser() {
+        val browser = LocalIntentRouter.route("hey Jarvis open browser", 1L)
+        assertTrue("Expected Matched OpenIntent, got $browser", browser is LocalRouteResult.Matched)
+        val browserAction = (browser as LocalRouteResult.Matched).action as JarvisAction.OpenIntent
+        assertEquals("Browser", browserAction.label)
+        assertEquals("https://www.google.com", browserAction.uri)
+
+        val chrome = LocalIntentRouter.route("open chrome", 1L)
+        val chromeAction = (chrome as LocalRouteResult.Matched).action as JarvisAction.OpenIntent
+        assertEquals("Chrome", chromeAction.label)
+        assertEquals("https://www.google.com", chromeAction.uri)
+    }
 }

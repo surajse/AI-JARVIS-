@@ -12,6 +12,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Bundle
 import android.util.Log
 import com.example.core.model.HardwareCmd
 import com.example.core.model.JarvisAction
@@ -120,7 +121,7 @@ class JarvisPlatformExecutor(private val context: Context) {
     fun resolveAppLabel(action: JarvisAction, targetTag: String?): String {
         if (targetTag != null) return "Practice Sandbox"
         return when (action) {
-            is JarvisAction.OpenIntent -> action.label
+            is JarvisAction.OpenIntent -> formatAppLabel(action.label, action.uri)
             is JarvisAction.HardwareControl -> "Device Control"
             is JarvisAction.EmergencySos -> "Emergency SOS"
             is JarvisAction.Navigate -> "Navigation"
@@ -217,7 +218,27 @@ class JarvisPlatformExecutor(private val context: Context) {
     }
 
     private fun launchIntentSafely(action: JarvisAction.OpenIntent): Result<Unit> = runCatching {
+        val spec = classifyLaunchUri(action.uri, action.packageName)
         val intent = when {
+            spec.isAppLaunchScheme -> {
+                val pkg = spec.packageName ?: error("Missing package name for app launch.")
+                context.packageManager.getLaunchIntentForPackage(pkg)
+                    ?: error("App not installed: $pkg")
+            }
+            spec.isIntentScheme -> {
+                val parsed = Intent.parseUri(action.uri, Intent.URI_INTENT_SCHEME).apply {
+                    selector = null
+                    component = null
+                    replaceExtras(null as Bundle?)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val pkg = spec.packageName ?: parsed.`package`
+                if (parsed.data == null && (parsed.action.isNullOrBlank() || parsed.action == Intent.ACTION_VIEW) && !pkg.isNullOrBlank()) {
+                    context.packageManager.getLaunchIntentForPackage(pkg) ?: parsed
+                } else {
+                    parsed
+                }
+            }
             action.uri.startsWith("android.settings.") ||
                 action.uri.startsWith("android.intent.") ||
                 action.uri.startsWith("android.media.") -> Intent(action.uri)
@@ -225,12 +246,65 @@ class JarvisPlatformExecutor(private val context: Context) {
             else -> Intent(Intent.ACTION_VIEW, Uri.parse(action.uri))
         }.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            action.packageName?.let { setPackage(it) }
+            if (!spec.isAppLaunchScheme && !spec.isIntentScheme) {
+                spec.packageName?.let { setPackage(it) }
+            }
         }
         context.startActivity(intent)
-    }.onFailure { e -> Log.w(TAG, "Failed to launch intent for ${action.label}", e) }
+    }.onFailure { e -> Log.w(TAG, "Failed to launch intent for ${formatAppLabel(action.label, action.uri)}", e) }
+
+    internal data class LaunchUriSpec(
+        val packageName: String?,
+        val isIntentScheme: Boolean,
+        val isAppLaunchScheme: Boolean
+    )
 
     companion object {
+        private val INTENT_PACKAGE_REGEX = Regex("(?:^|;)package=([A-Za-z0-9._]+)")
+        private val KNOWN_PACKAGE_LABELS = mapOf(
+            "com.google.android.youtube" to "YouTube",
+            "com.whatsapp" to "WhatsApp",
+            "com.android.chrome" to "Chrome",
+            "com.google.android.apps.maps" to "Maps",
+            "com.instagram.android" to "Instagram"
+        )
+
+        internal fun classifyLaunchUri(uri: String, explicitPackage: String? = null): LaunchUriSpec {
+            val trimmed = uri.trim()
+            val isApp = trimmed.startsWith("app://", ignoreCase = true)
+            val isIntent = trimmed.startsWith("intent:", ignoreCase = true)
+            val extractedPkg = when {
+                !explicitPackage.isNullOrBlank() -> explicitPackage.trim()
+                isApp -> trimmed.removePrefix("app://").substringBefore('/').trim().ifEmpty { null }
+                isIntent -> INTENT_PACKAGE_REGEX.find(trimmed)?.groupValues?.getOrNull(1)
+                else -> null
+            }
+            return LaunchUriSpec(
+                packageName = extractedPkg,
+                isIntentScheme = isIntent,
+                isAppLaunchScheme = isApp
+            )
+        }
+
+        fun formatAppLabel(rawLabel: String, fallbackUri: String = ""): String {
+            val label = rawLabel.trim()
+            val looksRaw = label.isEmpty() ||
+                label.startsWith("intent:", ignoreCase = true) ||
+                label.startsWith("app://", ignoreCase = true) ||
+                label.startsWith("http://", ignoreCase = true) ||
+                label.startsWith("https://", ignoreCase = true) ||
+                label.startsWith("android.", ignoreCase = true)
+            if (!looksRaw) return label
+
+            val pkg = classifyLaunchUri(label).packageName ?: classifyLaunchUri(fallbackUri).packageName
+            if (!pkg.isNullOrBlank()) {
+                KNOWN_PACKAGE_LABELS[pkg.lowercase()]?.let { return it }
+                val tail = pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+                if (tail.isNotBlank()) return tail
+            }
+            return "App"
+        }
+
         internal fun dispatchAction(
             action: JarvisAction,
             hooks: PlatformDispatchHooks,
@@ -270,10 +344,13 @@ class JarvisPlatformExecutor(private val context: Context) {
                     ExecutionOutcome.Failed("Could not scroll ${action.direction.name.lowercase()} on this screen.")
                 }
             }
-            is JarvisAction.OpenIntent -> hooks.launchIntent(action).fold(
-                onSuccess = { ExecutionOutcome.Succeeded("Opened ${action.label}.") },
-                onFailure = { ExecutionOutcome.Failed("Could not open ${action.label}. Check that the app is installed.") }
-            )
+            is JarvisAction.OpenIntent -> {
+                val displayLabel = formatAppLabel(action.label, action.uri)
+                hooks.launchIntent(action).fold(
+                    onSuccess = { ExecutionOutcome.Succeeded("Opened $displayLabel.") },
+                    onFailure = { ExecutionOutcome.Failed("Could not open $displayLabel. Check that the app is installed.") }
+                )
+            }
             is JarvisAction.EmergencySos -> {
                 val number = action.phoneNumber?.trim().orEmpty()
                 if (number.isEmpty()) {

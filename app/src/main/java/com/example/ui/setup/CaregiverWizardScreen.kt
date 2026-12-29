@@ -140,7 +140,7 @@ fun CaregiverWizardScreen(
             }
 
             Text(
-                text = "One-time 2-minute checklist. Each step turns emerald automatically when Android reports the permission active.",
+                text = "4-step checklist (about 2 min). Each step turns emerald automatically when active.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -201,7 +201,7 @@ fun CaregiverWizardScreen(
                     else ->
                         "Enables the non-blocking top pill HUD and microphone access for hands-free commands."
                 },
-                isComplete = permState.overlayEnabled && permState.micGranted,
+                isComplete = permState.overlayEnabled && permState.micGranted && overlayRunning,
                 actionLabel = when {
                     !permState.micGranted -> "Grant Microphone"
                     permState.overlayEnabled && overlayRunning -> "Stop Floating HUD"
