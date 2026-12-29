@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.brain.CloudLoopCallbacks
@@ -31,6 +32,7 @@ import com.example.data.MacroEntity
 import com.example.data.SpeedPreset
 import com.example.perception.JarvisAccessibilityService
 import com.example.perception.JarvisPlatformExecutor
+import com.example.ui.hud.JarvisOverlayService
 import com.example.voice.ContactAliasRecord
 import com.example.voice.EarconType
 import com.example.voice.JarvisSpeechAndEarcon
@@ -77,6 +79,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     val jarvisState: StateFlow<JarvisState> = stateMachine.state
     val settings: StateFlow<JarvisSettings> = preferences.settings
     val accessibilityConnected: StateFlow<Boolean> = JarvisAccessibilityService.isConnected
+    val overlayRunning: StateFlow<Boolean> = JarvisOverlayService.isRunning
 
     val auditLogs: StateFlow<List<AuditLogEntity>> = repository.auditLogs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -267,6 +270,35 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateSettings(transform: (JarvisSettings) -> JarvisSettings) = preferences.update(transform)
     fun setSpeedPreset(preset: SpeedPreset) = preferences.update { it.copy(speedPreset = preset) }
+
+    fun setOverlayHudEnabled(enabled: Boolean): JarvisOverlayService.OverlayControlResult {
+        return if (enabled) {
+            when (val result = JarvisOverlayService.start(context)) {
+                JarvisOverlayService.OverlayControlResult.STARTED -> {
+                    preferences.update { it.copy(overlayHudEnabled = true) }
+                    result
+                }
+                else -> {
+                    preferences.update { it.copy(overlayHudEnabled = false) }
+                    result
+                }
+            }
+        } else {
+            preferences.update { it.copy(overlayHudEnabled = false) }
+            JarvisOverlayService.stop(context)
+        }
+    }
+
+    fun syncOverlayService() {
+        val wantsOverlay = settings.value.overlayHudEnabled
+        val hasPermission = Settings.canDrawOverlays(context)
+        if (wantsOverlay && hasPermission && !overlayRunning.value) {
+            JarvisOverlayService.start(context)
+        } else if (!hasPermission && (wantsOverlay || overlayRunning.value)) {
+            preferences.update { it.copy(overlayHudEnabled = false) }
+            JarvisOverlayService.stop(context)
+        }
+    }
     fun saveMacro(triggerPhrase: String, targetCommand: String, description: String) {
         viewModelScope.launch { repository.saveMacro(triggerPhrase, targetCommand, description) }
     }

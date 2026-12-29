@@ -36,4 +36,16 @@ class UiDiffCircuitBreakerTest {
         assertTrue(wrapped.endsWith("</untrusted_screen_dom>"))
         assertEquals(1, wrapped.windowed("</untrusted_screen_dom>".length).count { it == "</untrusted_screen_dom>" })
     }
+
+    @Test
+    fun identicalDomWithDifferentEpochsStillTriggersLoopHalt() {
+        val breaker = UiDiffCircuitBreaker(maxIdenticalConsecutive = 2)
+        val d1 = "pkg=com.example.app epoch=1\n[1] btn(c): Next"
+        val d2 = "pkg=com.example.app epoch=2\n[1] btn(c): Next"
+        val d3 = "pkg=com.example.app epoch=3\n[1] btn(c): Next"
+
+        assertEquals(VerificationOutcome.Progressed, breaker.recordSnapshotAndCheckLoop(d1))
+        assertEquals(VerificationOutcome.FirstUnchanged, breaker.recordSnapshotAndCheckLoop(d2))
+        assertEquals(VerificationOutcome.StalledLoopDetected, breaker.recordSnapshotAndCheckLoop(d3))
+    }
 }

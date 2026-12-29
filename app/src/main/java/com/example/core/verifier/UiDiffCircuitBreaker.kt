@@ -35,7 +35,8 @@ class UiDiffCircuitBreaker(
 
     @Synchronized
     fun recordSnapshotAndCheckLoop(serializedDom: String): VerificationOutcome {
-        val digest = sha256(serializedDom)
+        val normalized = EPOCH_HEADER_REGEX.replace(serializedDom, "")
+        val digest = sha256(normalized)
         if (digest == lastTreeHash) {
             consecutiveUnchanged += 1
             return if (consecutiveUnchanged >= maxIdenticalConsecutive) {
@@ -50,6 +51,8 @@ class UiDiffCircuitBreaker(
     }
 
     companion object {
+        private val EPOCH_HEADER_REGEX = Regex("\\bepoch=\\d+\\b")
+
         fun wrapUntrustedDom(rawDom: String): String {
             val sanitized = rawDom
                 .replace("</untrusted_screen_dom>", "[escaped_tag]")

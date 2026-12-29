@@ -64,6 +64,9 @@ private data class WizardPermissionState(
 
 @Composable
 fun CaregiverWizardScreen(
+    overlayRunning: Boolean,
+    onToggleOverlayHud: (Boolean) -> Unit,
+    onSyncOverlay: () -> Unit,
     onBack: () -> Unit,
     onOpenSandbox: () -> Unit,
     modifier: Modifier = Modifier
@@ -85,6 +88,7 @@ fun CaregiverWizardScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 permState = readPermissions(context)
+                onSyncOverlay()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -157,12 +161,43 @@ fun CaregiverWizardScreen(
             WizardStepCard(
                 stepNumber = 3,
                 title = "Floating HUD & Microphone",
-                description = "Enables the non-blocking top pill HUD and microphone access for hands-free commands.",
+                description = when {
+                    permState.overlayEnabled && overlayRunning ->
+                        "Floating HUD is active over other apps. Microphone access enables hands-free commands."
+                    permState.overlayEnabled ->
+                        "Overlay permission granted. Launch the floating HUD to show the slim pill and STOP brake."
+                    else ->
+                        "Enables the non-blocking top pill HUD and microphone access for hands-free commands."
+                },
                 isComplete = permState.overlayEnabled && permState.micGranted,
-                actionLabel = if (!permState.micGranted) "Grant Microphone" else "Overlay Settings",
+                actionLabel = when {
+                    !permState.micGranted -> "Grant Microphone"
+                    permState.overlayEnabled && overlayRunning -> "Stop Floating HUD"
+                    permState.overlayEnabled -> "Launch Floating HUD"
+                    else -> "Overlay Settings"
+                },
                 onAction = {
-                    if (!permState.micGranted) {
-                        micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    when {
+                        !permState.micGranted -> micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        permState.overlayEnabled -> onToggleOverlayHud(!overlayRunning)
+                        else -> {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            runCatching { context.startActivity(intent) }
+                        }
+                    }
+                },
+                secondaryActionLabel = when {
+                    !permState.micGranted && !permState.overlayEnabled -> "Overlay Settings"
+                    !permState.micGranted && permState.overlayEnabled ->
+                        if (overlayRunning) "Stop HUD" else "Launch HUD"
+                    else -> null
+                },
+                onSecondaryAction = {
+                    if (permState.overlayEnabled) {
+                        onToggleOverlayHud(!overlayRunning)
                     } else {
                         val intent = Intent(
                             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -170,14 +205,6 @@ fun CaregiverWizardScreen(
                         )
                         runCatching { context.startActivity(intent) }
                     }
-                },
-                secondaryActionLabel = if (!permState.micGranted && !permState.overlayEnabled) "Overlay Settings" else null,
-                onSecondaryAction = {
-                    val intent = Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:${context.packageName}")
-                    )
-                    runCatching { context.startActivity(intent) }
                 },
                 testTag = "wizard_step3_button"
             )

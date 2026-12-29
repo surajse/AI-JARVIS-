@@ -23,6 +23,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,6 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.model.JarvisAction
@@ -65,11 +69,23 @@ fun JarvisApp(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isInCall by viewModel.isInCall.collectAsStateWithLifecycle()
     val a11yConnected by viewModel.accessibilityConnected.collectAsStateWithLifecycle()
+    val overlayRunning by viewModel.overlayRunning.collectAsStateWithLifecycle()
     val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
     val macros by viewModel.macros.collectAsStateWithLifecycle()
     val aliases by viewModel.aliases.collectAsStateWithLifecycle()
     val blockedApps by viewModel.blockedApps.collectAsStateWithLifecycle()
     val sandboxState by viewModel.sandboxState.collectAsStateWithLifecycle()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.syncOverlayService()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var currentRoute by rememberSaveable { mutableStateOf(JarvisRoute.HOME) }
     val showPrimaryNav = currentRoute in PRIMARY_TABS
@@ -179,9 +195,12 @@ fun JarvisApp(
 
                             JarvisRoute.SETTINGS -> SettingsScreen(
                                 settings = settings,
+                                overlayRunning = overlayRunning,
                                 blockedApps = blockedApps,
                                 onUpdateSettings = viewModel::updateSettings,
                                 onSelectSpeed = viewModel::setSpeedPreset,
+                                onToggleOverlayHud = { enabled -> viewModel.setOverlayHudEnabled(enabled) },
+                                onSyncOverlay = viewModel::syncOverlayService,
                                 onToggleBlockedApp = viewModel::toggleBlockedApp,
                                 onOpenWizard = { currentRoute = JarvisRoute.WIZARD },
                                 modifier = Modifier.weight(1f)
@@ -218,6 +237,9 @@ fun JarvisApp(
                             )
 
                             JarvisRoute.WIZARD -> CaregiverWizardScreen(
+                                overlayRunning = overlayRunning,
+                                onToggleOverlayHud = { enabled -> viewModel.setOverlayHudEnabled(enabled) },
+                                onSyncOverlay = viewModel::syncOverlayService,
                                 onBack = { currentRoute = JarvisRoute.HOME },
                                 onOpenSandbox = { currentRoute = JarvisRoute.SANDBOX },
                                 modifier = Modifier.weight(1f)

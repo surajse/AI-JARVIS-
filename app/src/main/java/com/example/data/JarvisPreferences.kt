@@ -19,6 +19,7 @@ data class JarvisSettings(
     val whisperMode: Boolean = false,
     val safeModeEnabled: Boolean = true,
     val autoSleepEnabled: Boolean = true,
+    val overlayHudEnabled: Boolean = false,
     val dailyTokenCap: Int = 50_000,
     val tokensUsedToday: Int = 0,
     val lastUsageDayKey: String = ""
@@ -44,6 +45,7 @@ class JarvisPreferences(context: Context) {
             whisperMode = prefs.getBoolean("whisper_mode", false),
             safeModeEnabled = prefs.getBoolean("safe_mode", true),
             autoSleepEnabled = prefs.getBoolean("auto_sleep", true),
+            overlayHudEnabled = prefs.getBoolean("overlay_hud_enabled", false),
             dailyTokenCap = prefs.getInt("daily_token_cap", 50_000),
             tokensUsedToday = tokensToday,
             lastUsageDayKey = today
@@ -61,6 +63,7 @@ class JarvisPreferences(context: Context) {
             .putBoolean("whisper_mode", next.whisperMode)
             .putBoolean("safe_mode", next.safeModeEnabled)
             .putBoolean("auto_sleep", next.autoSleepEnabled)
+            .putBoolean("overlay_hud_enabled", next.overlayHudEnabled)
             .putInt("daily_token_cap", next.dailyTokenCap)
             .putInt("tokens_today", next.tokensUsedToday)
             .putString("usage_day", next.lastUsageDayKey)

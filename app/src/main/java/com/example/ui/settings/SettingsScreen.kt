@@ -1,5 +1,8 @@
 package com.example.ui.settings
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,10 +23,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.BlockedAppEntity
 import com.example.data.JarvisSettings
 import com.example.data.SpeedPreset
@@ -32,14 +44,31 @@ import com.example.ui.theme.JarvisThemeExtras
 @Composable
 fun SettingsScreen(
     settings: JarvisSettings,
+    overlayRunning: Boolean,
     blockedApps: List<BlockedAppEntity>,
     onUpdateSettings: ((JarvisSettings) -> JarvisSettings) -> Unit,
     onSelectSpeed: (SpeedPreset) -> Unit,
+    onToggleOverlayHud: (Boolean) -> Unit,
+    onSyncOverlay: () -> Unit,
     onToggleBlockedApp: (BlockedAppEntity, Boolean) -> Unit,
     onOpenWizard: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accents = JarvisThemeExtras.colors
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canDrawOverlays = Settings.canDrawOverlays(context)
+                onSyncOverlay()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(
         modifier = modifier
@@ -85,6 +114,49 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("settings_speed_${preset.name.lowercase()}")
                             )
                         }
+                    }
+                }
+            }
+
+            // Floating Cross-App HUD
+            SettingsSectionCard("Floating Cross-App HUD") {
+                val statusText = when {
+                    !canDrawOverlays -> "Overlay permission required to draw the top pill and STOP brake."
+                    overlayRunning -> "Active over other apps. Tap STOP anytime during execution."
+                    else -> "Stopped. Enable to show the non-focusable pill over other apps."
+                }
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = when {
+                        !canDrawOverlays -> accents.acting
+                        overlayRunning -> accents.done
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+                if (canDrawOverlays) {
+                    ToggleRow(
+                        title = "Cross-App Floating Pill",
+                        subtitle = if (overlayRunning) "Service running" else "Service stopped",
+                        checked = overlayRunning || settings.overlayHudEnabled,
+                        onCheckedChange = onToggleOverlayHud,
+                        testTag = "settings_overlay_hud_switch"
+                    )
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            runCatching { context.startActivity(intent) }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_grant_overlay_button")
+                    ) {
+                        Text("Grant Overlay Permission")
                     }
                 }
             }

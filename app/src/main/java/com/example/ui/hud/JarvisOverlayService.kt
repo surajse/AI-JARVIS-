@@ -1,5 +1,6 @@
 package com.example.ui.hud
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -25,6 +26,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.core.model.NormalizedBounds
 import com.example.core.state.HudAccentRole
@@ -41,6 +43,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 private const val TAG = "JarvisOverlayService"
@@ -73,8 +78,11 @@ class JarvisOverlayService : Service() {
             attachFocusRing()
             attachTopPill()
             observeStateMachine()
+            _isRunning.value = true
         } else {
-            Log.w(TAG, "Overlay permission not granted; running without system window.")
+            Log.w(TAG, "Overlay permission missing or revoked; stopping JarvisOverlayService cleanly.")
+            _isRunning.value = false
+            stopSelf()
         }
     }
 
@@ -256,6 +264,7 @@ class JarvisOverlayService : Service() {
     private fun dpInt(value: Float): Int = dp(value).toInt()
 
     override fun onDestroy() {
+        _isRunning.value = false
         scope.cancel()
         pillContainer?.let { view ->
             runCatching { windowManager?.removeView(view) }
@@ -274,6 +283,58 @@ class JarvisOverlayService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    enum class OverlayControlResult {
+        STARTED,
+        STOPPED,
+        PERMISSION_MISSING,
+        START_BLOCKED
+    }
+
+    companion object {
+        private val _isRunning = MutableStateFlow(false)
+        val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+        fun start(context: Context): OverlayControlResult {
+            val appContext = context.applicationContext
+            if (!Settings.canDrawOverlays(appContext)) {
+                _isRunning.value = false
+                Log.w(TAG, "Cannot start overlay HUD: SYSTEM_ALERT_WINDOW permission not granted.")
+                return OverlayControlResult.PERMISSION_MISSING
+            }
+            val intent = Intent(appContext, JarvisOverlayService::class.java)
+            return try {
+                ContextCompat.startForegroundService(appContext, intent)
+                OverlayControlResult.STARTED
+            } catch (e: SecurityException) {
+                _isRunning.value = false
+                Log.w(TAG, "SecurityException starting JarvisOverlayService", e)
+                OverlayControlResult.PERMISSION_MISSING
+            } catch (e: IllegalStateException) {
+                _isRunning.value = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
+                    Log.w(TAG, "Foreground service start blocked by OS background restriction", e)
+                } else {
+                    Log.w(TAG, "IllegalStateException starting JarvisOverlayService", e)
+                }
+                OverlayControlResult.START_BLOCKED
+            }
+        }
+
+        fun stop(context: Context): OverlayControlResult {
+            val appContext = context.applicationContext
+            val intent = Intent(appContext, JarvisOverlayService::class.java)
+            try {
+                appContext.stopService(intent)
+            } catch (e: SecurityException) {
+                Log.w(TAG, "SecurityException stopping JarvisOverlayService", e)
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "IllegalStateException stopping JarvisOverlayService", e)
+            }
+            _isRunning.value = false
+            return OverlayControlResult.STOPPED
+        }
+    }
 }
 
 private class FocusRingView(context: Context) : View(context) {
