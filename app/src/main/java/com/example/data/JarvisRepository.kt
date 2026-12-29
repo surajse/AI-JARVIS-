@@ -93,5 +93,32 @@ class JarvisRepository(
         dao.upsertBlockedApp(app.copy(isBlocked = isBlocked))
     }
 
+    suspend fun findCachedIconLabel(cacheKey: String): IconLabelCacheEntity? {
+        val normalized = cacheKey.trim()
+        if (normalized.isEmpty()) return null
+        return dao.findCachedIconLabel(normalized)
+    }
+
+    suspend fun saveCachedIconLabel(
+        cacheKey: String,
+        packageName: String,
+        viewId: String,
+        label: String,
+        appVersionCode: Long = 0L
+    ) {
+        val normalizedKey = cacheKey.trim()
+        val normalizedLabel = label.trim()
+        if (normalizedKey.isEmpty() || normalizedLabel.isEmpty()) return
+        dao.upsertIconLabel(
+            IconLabelCacheEntity(
+                cacheKey = normalizedKey,
+                packageName = packageName.trim(),
+                appVersionCode = appVersionCode,
+                resourceId = viewId.trim(),
+                semanticLabel = normalizedLabel
+            )
+        )
+    }
+
     fun defaultBlockedPackages(): Set<String> = ActionSafetyGate.DEFAULT_BLOCKED_PACKAGES
 }

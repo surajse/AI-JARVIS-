@@ -121,4 +121,29 @@ class JarvisRepositoryTest {
         repository.clearLogs()
         assertTrue(repository.auditLogs.first().isEmpty())
     }
+
+    @Test
+    fun iconLabelCacheSaveLookupAndUpsertWorkCleanly() = runBlocking {
+        val key = "com.example.chat|0|com.example.chat:id/ic_send"
+        assertEquals(null, repository.findCachedIconLabel("   "))
+        assertEquals(null, repository.findCachedIconLabel(key))
+
+        repository.saveCachedIconLabel(
+            cacheKey = key,
+            packageName = "com.example.chat",
+            viewId = "com.example.chat:id/ic_send",
+            label = "Send message"
+        )
+        val inserted = repository.findCachedIconLabel(key)
+        assertEquals("Send message", inserted?.semanticLabel)
+        assertEquals("com.example.chat", inserted?.packageName)
+
+        repository.saveCachedIconLabel(
+            cacheKey = key,
+            packageName = "com.example.chat",
+            viewId = "com.example.chat:id/ic_send",
+            label = "Send voice note"
+        )
+        assertEquals("Send voice note", repository.findCachedIconLabel(key)?.semanticLabel)
+    }
 }

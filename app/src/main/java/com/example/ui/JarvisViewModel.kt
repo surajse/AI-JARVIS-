@@ -320,7 +320,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             },
             onExecuteInstantStep = { g, act, tier, layer, sMs, ep, step, total, bounds, finish ->
                 executeActionInline(g, act, tier, layer, sMs, ep, step, total, null, bounds, finish)
-            }
+            },
+            findCachedIconLabel = { key -> repository.findCachedIconLabel(key)?.semanticLabel }
         )
         activeTaskJob = viewModelScope.launch {
             cloudTaskRunner.run(goal, isSandboxContext, startMs, initialEpoch, callbacks)

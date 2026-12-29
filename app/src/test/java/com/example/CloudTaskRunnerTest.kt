@@ -378,4 +378,77 @@ class CloudTaskRunnerTest {
         val state = sm.state.value
         assertTrue(state is JarvisState.Halted && state.reason is HaltReason.Error)
     }
+
+    @Test
+    fun visionPolicyLogsHonestlyOnCacheMissAndSkipsWhenCached() = runTest {
+        val fiveNodeRoot = UiNodeSnapshot(
+            className = "android.widget.LinearLayout",
+            bounds = NormalizedBounds(0, 0, 1080, 2400),
+            children = listOf(
+                UiNodeSnapshot("android.widget.ImageButton", viewId = null, text = null, contentDescription = null, isClickable = true, bounds = NormalizedBounds(0, 100, 100, 200)),
+                UiNodeSnapshot("android.widget.Button", viewId = "id/b2", text = "Two", isClickable = true, bounds = NormalizedBounds(0, 220, 200, 320)),
+                UiNodeSnapshot("android.widget.Button", viewId = "id/b3", text = "Three", isClickable = true, bounds = NormalizedBounds(0, 340, 200, 440)),
+                UiNodeSnapshot("android.widget.Button", viewId = "id/b4", text = "Four", isClickable = true, bounds = NormalizedBounds(0, 460, 200, 560)),
+                UiNodeSnapshot("android.widget.Button", viewId = "id/b5", text = "Five", isClickable = true, bounds = NormalizedBounds(0, 580, 200, 680))
+            )
+        )
+        val fakeLlm = FakeLlmProvider { _, _, _ ->
+            LlmResult.Success(
+                LlmPlanResponse(
+                    action = JarvisAction.Speak("Done", endSession = true),
+                    reasoningBrief = "Finish",
+                    estimatedTokens = 20,
+                    modelUsed = "fake-test"
+                )
+            )
+        }
+
+        val missDetails = mutableListOf<String>()
+        val cb1 = UiDiffCircuitBreaker()
+        CloudTaskRunner(fakeLlm, JarvisStateMachine(), cb1, SessionScratchpad()).run(
+            goal = "Open menu",
+            isSandboxContext = false,
+            startMs = 0L,
+            initialEpoch = cb1.advanceEpoch(),
+            callbacks = CloudLoopCallbacks(
+                packageName = "com.example.shop",
+                settings = { JarvisSettings() },
+                blockedPackages = { emptySet() },
+                simulateFlagSecure = { false },
+                sandboxSnapshot = { fiveNodeRoot },
+                recordTokenUsage = {},
+                logResult = { _, label, _, _, _, _, _, detail -> if (label == "Vision Gate") missDetails.add(detail) },
+                onNonInstantAction = { _, _, _, _, _, _, _, _ -> },
+                onExecuteInstantStep = { _, _, _, _, _, _, _, _, _, _ -> ExecutionOutcome.Succeeded("ok") },
+                findCachedIconLabel = { null },
+                isVisionFrameAvailable = { false }
+            )
+        )
+        assertEquals(1, missDetails.size)
+        assertTrue(missDetails.first().contains("UNLABELED_ICON_CACHE_MISS"))
+        assertTrue(missDetails.first().contains("MediaProjection inactive"))
+
+        val hitDetails = mutableListOf<String>()
+        val cb2 = UiDiffCircuitBreaker()
+        CloudTaskRunner(fakeLlm, JarvisStateMachine(), cb2, SessionScratchpad()).run(
+            goal = "Open menu",
+            isSandboxContext = false,
+            startMs = 0L,
+            initialEpoch = cb2.advanceEpoch(),
+            callbacks = CloudLoopCallbacks(
+                packageName = "com.example.shop",
+                settings = { JarvisSettings() },
+                blockedPackages = { emptySet() },
+                simulateFlagSecure = { false },
+                sandboxSnapshot = { fiveNodeRoot },
+                recordTokenUsage = {},
+                logResult = { _, label, _, _, _, _, _, detail -> if (label == "Vision Gate") hitDetails.add(detail) },
+                onNonInstantAction = { _, _, _, _, _, _, _, _ -> },
+                onExecuteInstantStep = { _, _, _, _, _, _, _, _, _, _ -> ExecutionOutcome.Succeeded("ok") },
+                findCachedIconLabel = { "Menu icon" },
+                isVisionFrameAvailable = { false }
+            )
+        )
+        assertTrue("Expected zero vision fallback triggers when cache hits", hitDetails.isEmpty())
+    }
 }

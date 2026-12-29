@@ -16,6 +16,8 @@ import com.example.perception.AccessibilityTreePruner
 import com.example.perception.ExecutionOutcome
 import com.example.perception.JarvisAccessibilityService
 import com.example.perception.UiNodeSnapshot
+import com.example.perception.VisionFallbackPolicy
+import com.example.perception.VisionTriggerReason
 import com.example.perception.WindowProtectionSignal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -53,7 +55,9 @@ data class CloudLoopCallbacks(
         totalSteps: Int,
         targetBounds: NormalizedBounds?,
         finishGoal: Boolean
-    ) -> ExecutionOutcome
+    ) -> ExecutionOutcome,
+    val findCachedIconLabel: suspend (cacheKey: String) -> String? = { null },
+    val isVisionFrameAvailable: () -> Boolean = { false }
 )
 
 /**
@@ -133,6 +137,32 @@ class CloudTaskRunner(
                         goal.lowercase().startsWith("explain") ||
                         goal.lowercase().startsWith("read")
                     )
+
+                val unlabeledIcons = VisionFallbackPolicy.findUnlabeledClickableIcons(tree)
+                val hasUnlabeledIconCacheMiss = unlabeledIcons.any { icon ->
+                    val cacheKey = VisionFallbackPolicy.iconCacheKey(tree.packageName, icon.viewId)
+                    callbacks.findCachedIconLabel(cacheKey).isNullOrBlank()
+                }
+                val visionTrigger = VisionFallbackPolicy.evaluate(
+                    tree = tree,
+                    isVisualQuestion = isQuestion,
+                    hasUnlabeledIconCacheMiss = hasUnlabeledIconCacheMiss
+                )
+                if (visionTrigger != VisionTriggerReason.NONE &&
+                    visionTrigger != VisionTriggerReason.BLOCKED_PROTECTED_WINDOW &&
+                    !callbacks.isVisionFrameAvailable()
+                ) {
+                    callbacks.logResult(
+                        goal,
+                        "Vision Gate",
+                        "DOM Only",
+                        RiskTier.TIER_1_INSTANT,
+                        "Vision Policy",
+                        startMs,
+                        stepEpoch,
+                        "Vision fallback requested ($visionTrigger); MediaProjection inactive — using Accessibility DOM only."
+                    )
+                }
 
                 val result = if (isQuestion) {
                     llmProvider.answerScreenQuestion(goal, tree)
