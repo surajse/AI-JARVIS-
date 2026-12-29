@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
@@ -25,9 +26,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -249,6 +253,10 @@ fun CaregiverWizardScreen(
                 testTag = "wizard_step4_button"
             )
 
+            OemKeepAliveChecklistCard(
+                isVivoDevice = remember { isVivoOrIqooDevice() }
+            )
+
             Button(
                 onClick = onOpenSandbox,
                 shape = RoundedCornerShape(14.dp),
@@ -353,6 +361,97 @@ private fun WizardStepCard(
             }
         }
     }
+}
+
+@Composable
+private fun OemKeepAliveChecklistCard(
+    isVivoDevice: Boolean
+) {
+    val accents = JarvisThemeExtras.colors
+    var expanded by remember(isVivoDevice) { mutableStateOf(isVivoDevice) }
+    val steps = remember {
+        listOf(
+            "App Info → 3-dot menu → Allow restricted settings (Android 13+).",
+            "Settings → Apps → Jarvis → Autostart = ON.",
+            "App Info → Battery → Unrestricted.",
+            "Settings → Battery → Background power consumption management → Don't restrict.",
+            "Recents switcher → Jarvis card dropdown → Lock so Clear All keeps Accessibility active.",
+            "iManager → App Manager / Trustlist → whitelist Jarvis (+ overlay & notifications)."
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (isVivoDevice) accents.acting else accents.hairlineBorder
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("wizard_oem_keepalive_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        onClickLabel = if (expanded) "Collapse OEM keep-alive checklist" else "Expand OEM keep-alive checklist"
+                    ) { expanded = !expanded }
+                    .padding(vertical = 8.dp)
+                    .testTag("wizard_oem_keepalive_toggle")
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isVivoDevice) {
+                            "Vivo FuntouchOS Keep-Alive (6 steps)"
+                        } else {
+                            "Vivo FuntouchOS & OEM Keep-Alive"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (isVivoDevice) {
+                            "Detected Vivo/iQOO device — complete all 6 steps to prevent overnight kills."
+                        } else {
+                            "Pixel only needs Unrestricted Battery; tap to view Vivo FuntouchOS steps."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Collapse checklist" else "Expand checklist",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    steps.forEachIndexed { index, step ->
+                        Text(
+                            text = "${index + 1}. $step",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun isVivoOrIqooDevice(): Boolean {
+    val manufacturer = Build.MANUFACTURER.orEmpty()
+    val brand = Build.BRAND.orEmpty()
+    return manufacturer.equals("vivo", ignoreCase = true) ||
+        brand.equals("vivo", ignoreCase = true) ||
+        brand.equals("iqoo", ignoreCase = true)
 }
 
 private fun readPermissions(context: Context): WizardPermissionState {
