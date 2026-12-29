@@ -1,21 +1,40 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Keep minimal debug metadata for readable crash stack traces without leaking paths.
+-keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
+-renamesourcefileattribute SourceFile
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Moshi codegen (@JsonClass(generateAdapter = true)) & JSON field annotations
+-keepclassmembers @com.squareup.moshi.JsonClass class * {
+    <init>(...);
+    @com.squareup.moshi.Json <fields>;
+    @com.squareup.moshi.Json <methods>;
+}
+-keep class **JsonAdapter extends com.squareup.moshi.JsonAdapter {
+    public <init>(com.squareup.moshi.Moshi);
+    public <init>(com.squareup.moshi.Moshi, java.lang.reflect.Type[]);
+}
+-keepclassmembers class * extends com.squareup.moshi.JsonAdapter {
+    public <init>(...);
+}
+-keep enum com.example.core.model.** { *; }
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Room entities, DAOs, database subclasses, and generated *_Impl classes
+-keep @androidx.room.Entity class com.example.data.** { *; }
+-keep @androidx.room.Dao interface com.example.data.** { *; }
+-keep class * extends androidx.room.RoomDatabase {
+    public <init>();
+}
+-keep class com.example.data.*_Impl { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Firebase AI Logic (Gemini API) & App Check component/provider discovery
+-keep class com.google.firebase.ai.** { *; }
+-keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.firebase.components.ComponentRegistrar { *; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar
+-keepattributes *Annotation*
+
+# Preserve Kotlin metadata required by reflection-based serializers (if referenced)
+-keep class kotlin.Metadata { *; }
+
+# Suppress benign warnings from optional compile-time annotations inside transitive JARs
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**
