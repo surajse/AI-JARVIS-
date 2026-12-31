@@ -50,6 +50,16 @@ class JarvisStateMachine {
         )
     }
 
+    fun updateObservingStatus(statusNote: String?) {
+        _state.update { current ->
+            if (current is JarvisState.Observing) {
+                current.copy(statusNote = statusNote)
+            } else {
+                current
+            }
+        }
+    }
+
     fun beginExecuting(
         goal: String,
         action: JarvisAction,

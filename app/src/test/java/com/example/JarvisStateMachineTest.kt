@@ -85,4 +85,23 @@ class JarvisStateMachineTest {
         assertEquals(action, first?.action)
         assertNull(second)
     }
+
+    @Test
+    fun observingStatusNoteUpdatesAndClearsOnNextStep() {
+        val sm = JarvisStateMachine()
+        sm.updateObservingStatus("Ignored while idle")
+        assertEquals(JarvisState.Idle, sm.state.value)
+
+        sm.beginObserving(goal = "Open YouTube", step = 1, screenEpoch = 1L)
+        assertNull((sm.state.value as JarvisState.Observing).statusNote)
+
+        sm.updateObservingStatus("Switching to fast backup…")
+        val updated = sm.state.value as JarvisState.Observing
+        assertEquals("Switching to fast backup…", updated.statusNote)
+        assertEquals("Open YouTube", updated.goal)
+        assertEquals(1, updated.step)
+
+        sm.beginObserving(goal = "Open YouTube", step = 2, screenEpoch = 2L)
+        assertNull((sm.state.value as JarvisState.Observing).statusNote)
+    }
 }

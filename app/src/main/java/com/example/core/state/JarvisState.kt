@@ -16,7 +16,8 @@ sealed interface JarvisState {
         val goal: String,
         val step: Int,
         val totalStepsEstimate: Int = 4,
-        val screenEpoch: Long
+        val screenEpoch: Long,
+        val statusNote: String? = null
     ) : JarvisState
 
     data class Executing(

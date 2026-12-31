@@ -170,7 +170,7 @@ fun JarvisTopPillHud(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = "Observing screen…",
+                            text = current.statusNote ?: "Observing screen…",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
